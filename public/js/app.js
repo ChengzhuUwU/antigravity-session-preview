@@ -3612,6 +3612,7 @@ function renderCliToolsDrawer() {
 
   drawer.classList.remove('hidden');
   const tab = state.activeCliToolTab;
+  drawer.dataset.cliTool = tab;
   const bodyHtml = renderCliInsightsHtml(
     tab,
     state.currentViewData.view,
@@ -3622,7 +3623,7 @@ function renderCliToolsDrawer() {
 
   drawer.innerHTML = `
     <div class="cli-tools-drawer-inner">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--border);">
+      <div class="cli-tools-popup-head">
         <div class="cli-insights-tabs">
           <button type="button" class="cli-tab-btn ${tab === 'btw' ? 'active' : ''}" data-drawer-cli-tab="btw">/btw</button>
           <button type="button" class="cli-tab-btn ${tab === 'context' ? 'active' : ''}" data-drawer-cli-tab="context">/context</button>
@@ -3630,7 +3631,7 @@ function renderCliToolsDrawer() {
         </div>
         <button type="button" class="icon-btn sm" data-close-cli-drawer title="Close tools panel (Esc)">✕</button>
       </div>
-      ${bodyHtml}
+      <div class="cli-tools-popup-body">${bodyHtml}</div>
     </div>
   `;
   enhanceMarkdownDom(drawer, resolvedTheme());
@@ -3823,6 +3824,49 @@ async function pickNativeFile() {
       await openCustomPreview(data.entry.id);
     }
   } catch {}
+}
+
+function syncTocResizer() {
+  const hidden = el('toc-drawer')?.classList.contains('hidden');
+  el('toc-resizer')?.classList.toggle('hidden', Boolean(hidden));
+}
+
+function initTocResizer() {
+  const resizer = el('toc-resizer');
+  const drawer = el('toc-drawer');
+  if (!resizer || !drawer) return;
+  try {
+    const saved = Number(localStorage.getItem('amp-toc-width'));
+    if (saved >= 180 && saved <= 520) {
+      document.documentElement.style.setProperty('--toc-width', `${Math.round(saved)}px`);
+    }
+  } catch {}
+  let dragging = false;
+
+  resizer.addEventListener('mousedown', (e) => {
+    if (drawer.classList.contains('hidden')) return;
+    dragging = true;
+    resizer.classList.add('dragging');
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    e.preventDefault();
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    const next = Math.max(180, Math.min(520, window.innerWidth - e.clientX));
+    document.documentElement.style.setProperty('--toc-width', `${Math.round(next)}px`);
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove('dragging');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    const width = Math.round(drawer.getBoundingClientRect().width);
+    try { localStorage.setItem('amp-toc-width', String(width)); } catch {}
+  });
 }
 
 function initSidePaneResizer() {
@@ -4049,6 +4093,8 @@ async function bootstrap() {
   attachCodeCardInteractions(el('popup-preview-body'), mdCallbacks);
   attachCodeCardInteractions(el('cli-tools-drawer'), mdCallbacks);
   initSidePaneResizer();
+  initTocResizer();
+  syncTocResizer();
   initMermaidModalResizer();
 
   // Password Lock Overlay listeners
@@ -4137,6 +4183,7 @@ async function bootstrap() {
     if (!drawer) return;
     const hidden = drawer.classList.toggle('hidden');
     el('toc-toggle-btn')?.classList.toggle('active', !hidden);
+    syncTocResizer();
   });
 
   el('mode-sessions-btn')?.addEventListener('click', () => {
@@ -5023,6 +5070,7 @@ async function bootstrap() {
     if (isSidecar) el('sidebar')?.classList.add('collapsed');
     el('toc-drawer')?.classList.add('hidden');
     el('toc-toggle-btn')?.classList.remove('active');
+    syncTocResizer();
   }
 
   const auth = await checkAuthStatus();

@@ -91,6 +91,7 @@
               <span style="font-size:0.65rem;opacity:0.7;">▾</span>
             </button>
             <div id="tools-menu" class="theme-menu hidden" style="width:240px;" role="menu"></div>
+            <div id="cli-tools-drawer" class="cli-tools-drawer hidden"></div>
           </div>
           <button id="lock-session-btn" class="pill-btn hidden" type="button" data-i18n="lockSessionBtn" data-i18n-title="lockSessionTip" title="Lock preview session">🔒 Lock</button>
           <button id="export-btn" class="pill-btn primary" data-i18n="exportBtn" data-i18n-title="exportTip" title="Export clean Markdown">Export .md</button>
@@ -105,9 +106,6 @@
         <button id="find-next-btn" class="code-mini-btn" type="button" data-i18n="nextBtn">Next</button>
         <button id="find-close-btn" class="code-mini-btn" type="button" data-i18n="closeBtn">Close</button>
       </div>
-
-      <!-- Top-Pinned Session Tools Inspector (/btw, /context, /usage) -->
-      <div id="cli-tools-drawer" class="cli-tools-drawer hidden"></div>
 
       <div class="content-stage">
         <div id="reader-scroll" class="reader-scroll">
@@ -143,6 +141,7 @@
           <div id="side-preview-body" class="side-preview-body"></div>
         </aside>
 
+        <div id="toc-resizer" class="toc-resizer" title="Resize outline"></div>
         <aside id="toc-drawer" class="toc-drawer">
           <div class="toc-header" data-i18n="outlineHeader">Outline</div>
           <div id="toc-list" class="toc-list"></div>
