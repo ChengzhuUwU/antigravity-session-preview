@@ -3086,8 +3086,13 @@ function renderCustomPreview(doc) {
 
   const baseBanner = document.createElement('div');
   baseBanner.className = 'session-ribbon';
+  const docPath = doc.filePath || '';
+  const docPathHtml = docPath
+    ? `<div class="side-preview-path doc-file-path" title="${escapeHtml(docPath)}">${escapeHtml(docPath)}</div>`
+    : '';
   baseBanner.innerHTML = `
-    <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">
+    ${docPathHtml}
+    <div class="doc-ribbon-controls" style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">
       <span style="font-weight:600;flex-shrink:0;">${escapeHtml(t('baseDirLabel'))}</span>
       <input id="doc-basedir-input" class="input-sm" type="text" value="${escapeHtml(state.currentBaseDir)}" placeholder="${escapeHtml(t('baseDirPlaceholder'))}" style="flex:1;">
       <button id="doc-basedir-apply" class="code-mini-btn" type="button">${escapeHtml(t('applyBtn'))}</button>
@@ -3142,7 +3147,7 @@ function renderCustomPreview(doc) {
   viewToggle.className = 'prefs-seg-group';
   viewToggle.dataset.mdViewToggle = 'doc';
   viewToggle.style.marginLeft = 'auto';
-  baseBanner.querySelector('div')?.appendChild(viewToggle);
+  baseBanner.querySelector('.doc-ribbon-controls')?.appendChild(viewToggle);
   renderToc(renderMarkdownInto(stage));
   syncMarkdownViewControls();
 }

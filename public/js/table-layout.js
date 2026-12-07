@@ -458,6 +458,22 @@ export function optimizeTableColumnWidths(rows, options = {}) {
     recomputeAllHeights();
   }
 
+  // A table whose cells already fit, but whose columns still add up short of
+  // the pane, grows as a whole so the grid fills the reading width.
+  const contentSum = colWidths.reduce((acc, width) => acc + width, 0);
+  const paneWidth = Number(options.maxTableWidth);
+  const anyWrappedCell = cellLines.some((row) => row.some((lines) => lines > 1));
+  if (
+    !requiresHorizontalScroll &&
+    !anyWrappedCell &&
+    Number.isFinite(paneWidth) &&
+    contentSum > 0 &&
+    contentSum + totalPadding < paneWidth - 1
+  ) {
+    const scale = (paneWidth - totalPadding) / contentSum;
+    for (let c = 0; c < numCols; c += 1) colWidths[c] *= scale;
+  }
+
   const columnContentWidths = colWidths.map((width) => Math.round(width * 10) / 10);
   const columnBorderBoxWidths = columnContentWidths.map((width) => Math.round((width + cellPadding) * 10) / 10);
   const totalTableWidth = Math.round(columnBorderBoxWidths.reduce((acc, width) => acc + width, 0) * 10) / 10;

@@ -1869,11 +1869,31 @@ test('uniform table columns stay near each other instead of collapsing to the mi
   });
   const widths = layout.columnContentWidths;
   const natural = ['alpha', 'bravo', 'charlie'].map((word) => defaultHeuristicMeasureText(word, 14));
+  const naturalRatio = Math.max(...natural) / Math.min(...natural);
+  const widthRatio = Math.max(...widths) / Math.min(...widths);
   widths.forEach((width, index) => {
-    assert.ok(width > natural[index] * 0.8, `column ${index} crushed to ${width}, natural ${natural[index].toFixed(1)}`);
-    assert.ok(width < natural[index] * 1.45, `column ${index} stretched to ${width}, natural ${natural[index].toFixed(1)}`);
+    assert.ok(width > natural[index], `column ${index} stayed at content width ${width}, natural ${natural[index].toFixed(1)}`);
   });
+  assert.ok(Math.abs(widthRatio - naturalRatio) < 0.08, `columns lost their proportion: ${widths.join(',')} vs ${natural.map((n) => n.toFixed(1)).join(',')}`);
+  assert.ok(Math.abs(layout.totalTableWidth - 900) < 2, `table did not fill the pane: ${layout.totalTableWidth}`);
   assert.equal(layout.outlierCells.length, 0);
+});
+
+test('a short table grows to the pane when every column already fits', () => {
+  const layout = optimizeTableColumnWidths([
+    ['Platform', 'Architecture / minimum OS', 'Backend'],
+    ['Windows', 'x64', 'Vulkan (vk)'],
+    ['Linux', 'x86-64, glibc 2.28+', 'Vulkan (vk)'],
+    ['macOS', 'Apple Silicon (ARM64), macOS 15+', 'Metal (metal)'],
+  ], {
+    maxTableWidth: 820,
+    fontSize: 15,
+    lineHeight: 24,
+    cellHorizontalPadding: 24,
+  });
+  assert.equal(layout.requiresHorizontalScroll, false);
+  assert.ok(Math.abs(layout.totalTableWidth - 820) < 2, `table stayed narrow: ${layout.totalTableWidth}`);
+  assert.ok(layout.columnContentWidths[2] > layout.columnContentWidths[0]);
 });
 
 test('agy-preview update installs a newer release and leaves unrelated files out', async () => {
