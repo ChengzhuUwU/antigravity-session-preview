@@ -1624,7 +1624,27 @@ test('sidebar order stays fixed after open and new projects insert at the top', 
   noteSidebarRoster(withNewSession, order);
   assert.deepEqual(sidebarKeys(withNewSession, order), [
     { key: 'C', ids: ['z'] },
-    { key: 'A', ids: ['x', 'x2', 'x3'] },
+    { key: 'A', ids: ['x3', 'x', 'x2'] },
+    { key: 'B', ids: ['y'] },
+    { key: 'Unassigned', ids: ['u'] },
+  ]);
+
+  const withTwoNewSessions = [
+    sidebarGroup('C', [{ id: 'z', updatedAt: 1 }]),
+    sidebarGroup('A', [
+      { id: 'x4', updatedAt: 6000 },
+      { id: 'x5', updatedAt: 9000 },
+      { id: 'x3', updatedAt: 8000 },
+      { id: 'x', updatedAt: 300 },
+      { id: 'x2', updatedAt: 4000 },
+    ]),
+    sidebarGroup('B', [{ id: 'y', updatedAt: 5000 }]),
+    sidebarGroup('Unassigned', [{ id: 'u', updatedAt: 9999 }]),
+  ];
+  noteSidebarRoster(withTwoNewSessions, order);
+  assert.deepEqual(sidebarKeys(withTwoNewSessions, order), [
+    { key: 'C', ids: ['z'] },
+    { key: 'A', ids: ['x5', 'x4', 'x3', 'x', 'x2'] },
     { key: 'B', ids: ['y'] },
     { key: 'Unassigned', ids: ['u'] },
   ]);

@@ -144,7 +144,7 @@ When modifying the UI or docs, strictly preserve these explicit user design deci
    - User-turn numbers count only real user messages. Background task-finished and “still running” notices stay inside the current `Execution process`.
 8. **Sidebar Order Stays Put After the Window Opens**:
    - The first roster may follow recent activity. After that, project folders and the sessions inside them do not reshuffle when messages arrive.
-   - A newly seen project is inserted at the top. A new session in an existing project is appended. `Unassigned` stays last. Pinned sessions keep star order. Opening the window again may take a fresh activity order.
+   - A newly seen project is inserted at the top. A new session in an existing project is inserted at the top of that project (newest first). Already listed sessions keep their order. `Unassigned` stays last. Pinned sessions keep star order. Opening the window again may take a fresh activity order.
 9. **Markdown Source View Keeps the Centered Passage**:
    - Markdown in the main Docs view, the right file pane, and the popup offers `Rendered` / `Source` (`预览` / `源文`). The choice is remembered.
    - Switching views scrolls so the text that was at the center of the viewport stays at the center.

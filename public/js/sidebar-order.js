@@ -2,7 +2,8 @@
  * Freeze the left-sidebar project and session order for one page lifetime.
  * The first roster keeps activity order. Later updates do not reshuffle it.
  * A project that appears after that snapshot is inserted at the top.
- * A session that appears inside an existing project is appended.
+ * A session that appears inside an existing project is inserted at the top
+ * of that project, newest first. Already listed sessions keep their order.
  */
 
 export function createSidebarOrder() {
@@ -60,7 +61,7 @@ export function noteSidebarRoster(groups, order, { unassignedKey = 'Unassigned' 
       .filter((item) => item?.id && !prevSet.has(item.id))
       .sort(compareActivityThenKey);
     const keptIds = prev.filter((id) => liveIds.has(id));
-    order.sessions.set(group.key, [...keptIds, ...fresh.map((item) => item.id)]);
+    order.sessions.set(group.key, [...fresh.map((item) => item.id), ...keptIds]);
   }
 
   return order;
