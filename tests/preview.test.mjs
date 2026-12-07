@@ -30,7 +30,7 @@ import {
   resolveNativeFilePicker,
   runNativeFilePicker,
 } from '../server/file-picker.mjs';
-import { createSidebarOrder, noteSidebarRoster, sortGroupsBySidebarOrder } from '../public/js/sidebar-order.js';
+import { createSidebarOrder, inheritSubagentProjectLabels, isIsolatedSubagentLocation, noteSidebarRoster, sortGroupsBySidebarOrder } from '../public/js/sidebar-order.js';
 import { SavedTurnStore } from '../server/saved-turns.mjs';
 import {
   compareVersions,
@@ -1581,6 +1581,36 @@ function sidebarKeys(groups, order) {
     ids: group.items.map((item) => item.id),
   }));
 }
+
+test('an isolated-worktree subagent keeps its parent project instead of its worktree folder', () => {
+  const parent = {
+    id: '2fbbf2a9-a486-4441-a0d7-e53995a052d7',
+    title: 'Cross-Embodiment Action Redirection Pipeline Analysis',
+    projectName: 'ActionRecontructionProject',
+    workspaceUri: 'E:/Projects/ActionRecontructionProject',
+    parentConversationId: '',
+  };
+  const child = {
+    id: '7bf72ffc-cc53-43dc-8995-4d1f6a2c4799',
+    title: 'Subagent (self)',
+    projectName: 'subagent-Isolated-Windows-Repro-Runner-self-2c865747',
+    workspaceUri: 'C:/Users/24017/.gemini/antigravity-cli/worktrees/2fbbf2a9-a486-4441-a0d7-e53995a052d7/subagent-Isolated-Windows-Repro-Runner-self-2c865747',
+    parentConversationId: parent.id,
+  };
+  assert.equal(isIsolatedSubagentLocation(child.projectName), true);
+  assert.equal(isIsolatedSubagentLocation(child.workspaceUri), true);
+  inheritSubagentProjectLabels([parent, child], (item) => item.projectName);
+  assert.equal(child.projectName, 'ActionRecontructionProject');
+
+  const orphan = {
+    id: 'orphan-sub',
+    projectName: 'subagent-Isolated-Windows-missing-parent',
+    workspaceUri: 'C:/Users/24017/.gemini/antigravity-cli/worktrees/missing/subagent-Isolated-Windows-missing-parent',
+    parentConversationId: 'missing-parent',
+  };
+  inheritSubagentProjectLabels([orphan], (item) => item.projectName);
+  assert.equal(orphan.projectName, 'subagent-Isolated-Windows-missing-parent');
+});
 
 test('sidebar order stays fixed after open and new projects insert at the top', () => {
   const order = createSidebarOrder();

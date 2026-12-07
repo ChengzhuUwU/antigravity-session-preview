@@ -21,7 +21,7 @@ import {
   renderPresentationViewer,
 } from './doc-viewers.js';
 import { TranscriptRenderer, appendLeadOutlineItem, buildBtwSavedTurn, btwForkConversationId, formatCompactTokens, renderCliInsightsHtml } from './transcript-view.js';
-import { createSidebarOrder, noteSidebarRoster, sortGroupsBySidebarOrder } from './sidebar-order.js';
+import { createSidebarOrder, inheritSubagentProjectLabels, isIsolatedSubagentLocation, noteSidebarRoster, sortGroupsBySidebarOrder } from './sidebar-order.js';
 import { folderShowsUnread, nextConversationReadState } from './read-state.js';
 
 const isSidecar = Boolean(window.sidecar && typeof window.sidecar.fetch === 'function');
@@ -1403,9 +1403,11 @@ async function loadCustomPreviews({ fromBackground = false } = {}) {
 }
 
 function resolveProjectLabel(c) {
-  if (c.projectName && c.projectName.trim()) return c.projectName.trim();
-  if (c.workspaceUri && c.workspaceUri.trim()) {
-    const parts = c.workspaceUri.replace(/\\/g, '/').split('/').filter(Boolean);
+  const name = (c.projectName || '').trim();
+  if (name && !isIsolatedSubagentLocation(name)) return name;
+  const uri = (c.workspaceUri || '').trim();
+  if (uri && !isIsolatedSubagentLocation(uri)) {
+    const parts = uri.replace(/\\/g, '/').split('/').filter(Boolean);
     if (parts.length > 0) return parts[parts.length - 1];
   }
   return 'Unassigned';
@@ -1677,6 +1679,8 @@ function renderSidebarList() {
     return;
   }
   syncSavedTurnsChrome();
+
+  inheritSubagentProjectLabels(state.conversations, resolveProjectLabel);
 
   const filtered = state.conversations.filter((c) => {
     if (!query) return true;

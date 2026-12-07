@@ -67,6 +67,40 @@ export function noteSidebarRoster(groups, order, { unassignedKey = 'Unassigned' 
   return order;
 }
 
+/** Isolated subagent worktrees are not projects. Their folder name looks like `subagent-Isolated-...`. */
+export function isIsolatedSubagentLocation(value) {
+  const text = String(value || '').replace(/\\/g, '/');
+  return /(?:^|\/)subagent-isolated-/i.test(text);
+}
+
+/**
+ * A subagent's workspace is often a temporary worktree, so its own folder
+ * name must not become a sidebar project. Use the root conversation's project.
+ */
+export function inheritSubagentProjectLabels(items, labelOf = (item) => String(item?.projectName || '').trim()) {
+  const byId = new Map();
+  for (const item of items || []) {
+    if (item?.id) byId.set(item.id, item);
+  }
+  for (const item of items || []) {
+    if (!item?.parentConversationId) continue;
+    let cursor = item;
+    const seen = new Set();
+    let root = null;
+    while (cursor?.parentConversationId && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      const parent = byId.get(cursor.parentConversationId);
+      if (!parent) break;
+      root = parent;
+      cursor = parent;
+    }
+    if (!root || root === item) continue;
+    const label = labelOf(root);
+    if (label) item.projectName = label;
+  }
+  return items;
+}
+
 /** Sort a display subset. Does not change the remembered order. */
 export function sortGroupsBySidebarOrder(groups, order, { unassignedKey = 'Unassigned' } = {}) {
   const projectRank = new Map(order.projects.map((key, index) => [key, index]));
