@@ -1320,6 +1320,30 @@ test('approximation tildes stay literal and only ~~text~~ is strikethrough', () 
   assert.match(struck, /<del>gone<\/del>/);
 });
 
+test('a pipe inside inline code stays in that code span and does not split the table cell', () => {
+  const code = readFileSync(new URL('../public/vendor/marked.min.js', import.meta.url), 'utf8');
+  const sandbox = { console, module: { exports: {} }, exports: {} };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(code, sandbox, { filename: 'marked.min.js' });
+  const markedApi = sandbox.module.exports;
+  globalThis.window = { marked: markedApi.marked ? markedApi : markedApi };
+
+  const row = '| **污染** | 24 个、`demo/logs/*.mp4|*.pdf`、`taco_synchronized_views.py`、`calibrated_mesh_*.py`、`mesh_field_fusion.py` | **全部剔除** | 消除泄漏 |';
+  const html = renderMarkdownHtml(`| 类别 | 模块 | 处置 | 依据 |\n|---|---|---|---|\n${row}\n`);
+  const cells = [...html.matchAll(/<td>([\s\S]*?)<\/td>/g)].map((match) => match[1]);
+  assert.equal(cells.length, 4);
+  assert.match(cells[1], /<code>demo\/logs\/\*\.mp4\|\*\.pdf<\/code>/);
+  assert.match(cells[1], /<code>taco_synchronized_views\.py<\/code>/);
+  assert.match(cells[1], /<code>calibrated_mesh_\*\.py<\/code>/);
+  assert.match(cells[1], /<code>mesh_field_fusion\.py<\/code>/);
+  assert.match(cells[2], /全部剔除/);
+  assert.match(cells[3], /消除泄漏/);
+
+  const prose = renderMarkdownHtml('see `a|b` here');
+  assert.match(prose, /<code>a\|b<\/code>/);
+  assert.equal(prose.includes('\\|'), false);
+});
+
 test('outlineLeadLabel uses the opening words when prose has no heading', () => {
   assert.equal(outlineLeadLabel(''), '');
   assert.equal(outlineLeadLabel('   '), '');

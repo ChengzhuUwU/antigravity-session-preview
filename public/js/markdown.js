@@ -237,9 +237,27 @@ export function fixCjkEmphasis(text) {
   return parts.join('');
 }
 
+/**
+ * Marked splits every table row on `|`, including a pipe inside inline code.
+ * The leftover backticks then pair with the wrong text, so the code chip
+ * lands on the separator instead of the filename. Escape those pipes first;
+ * Marked turns `\|` back into `|` after the cells are split.
+ */
+function escapeTablePipesInInlineCode(block) {
+  const source = String(block ?? '');
+  if (!/\|?\s*:?-{3,}:?\s*\|/.test(source)) return source;
+  return source.split('\n').map((line) => {
+    if (!line.includes('|') || /^\s*\|?\s*:?-{3,}/.test(line)) return line;
+    return line.replace(/`[^`\n]+`/g, (span) => {
+      const body = span.slice(1, -1).replace(/(^|[^\\])\|/g, '$1\\|');
+      return `\`${body}\``;
+    });
+  }).join('\n');
+}
+
 function extractMathAndCode(source) {
   const mathTokens = [];
-  const text = String(source ?? '').replace(/\r\n/g, '\n');
+  const text = escapeTablePipesInInlineCode(String(source ?? '').replace(/\r\n/g, '\n'));
 
   const codeSegments = text.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
   for (let i = 0; i < codeSegments.length; i += 2) {
