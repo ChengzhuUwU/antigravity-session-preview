@@ -959,7 +959,14 @@ async function ensureMermaid(theme) {
   return window.mermaid;
 }
 
-export function computeAdaptiveInlineMermaidSize(natW, natH, availW, viewportH = 900) {
+/** Default inline growth. A narrow graph must not be blown up to the reading column. */
+export const MERMAID_INLINE_MAX_UPSCALE = 1.35;
+/** Default inline height after growth. Taller natural diagrams stay at their own size. */
+export const MERMAID_INLINE_MAX_HEIGHT = 560;
+/** Explicit ↔ Expand may still grow toward the wider frame. */
+export const MERMAID_EXPANDED_MAX_UPSCALE = 2.6;
+
+export function computeAdaptiveInlineMermaidSize(natW, natH, availW, viewportH = 900, { expanded = false } = {}) {
   const safeNatW = Math.max(1, Number(natW) || 600);
   const safeNatH = Math.max(1, Number(natH) || 360);
   const safeAvailW = Math.max(180, Number(availW) || safeNatW);
@@ -969,9 +976,14 @@ export function computeAdaptiveInlineMermaidSize(natW, natH, availW, viewportH =
   let scale = widthScale;
 
   if (widthScale > 1) {
-    const maxUpscale = 2.6;
+    const maxUpscale = expanded ? MERMAID_EXPANDED_MAX_UPSCALE : MERMAID_INLINE_MAX_UPSCALE;
     scale = Math.min(widthScale, maxUpscale);
-    if (safeNatH > safeNatW * 1.35) {
+    if (!expanded) {
+      const maxComfortH = Math.min(MERMAID_INLINE_MAX_HEIGHT, Math.max(420, safeViewportH * 0.62));
+      if (safeNatH * scale > maxComfortH) {
+        scale = Math.max(1, Math.min(scale, maxComfortH / safeNatH));
+      }
+    } else if (safeNatH > safeNatW * 1.35) {
       const maxComfortH = Math.max(980, safeViewportH * 1.15);
       const heightCapScale = Math.max(1.25, maxComfortH / safeNatH);
       scale = Math.min(scale, heightCapScale);
@@ -1070,7 +1082,9 @@ export function fitInlineMermaidCard(card, { force = false } = {}) {
   const natW = Number(svgEl.dataset.natW) || 600;
   const natH = Number(svgEl.dataset.natH) || 360;
   const viewportH = typeof window !== 'undefined' ? window.innerHeight : 900;
-  const { width, height } = computeAdaptiveInlineMermaidSize(natW, natH, availW, viewportH);
+  const { width, height } = computeAdaptiveInlineMermaidSize(natW, natH, availW, viewportH, {
+    expanded: card.classList.contains('expanded-width'),
+  });
 
   svgEl.style.width = `${width}px`;
   svgEl.style.height = `${height}px`;

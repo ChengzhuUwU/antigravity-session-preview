@@ -43,6 +43,8 @@ import { folderShowsUnread, nextConversationReadState } from '../public/js/read-
 import {
   classifyHref,
   computeAdaptiveInlineMermaidSize,
+  MERMAID_INLINE_MAX_HEIGHT,
+  MERMAID_INLINE_MAX_UPSCALE,
   isCodeFilePath,
   isPreviewableFilePath,
   anchorProbe,
@@ -644,26 +646,38 @@ test('Rich media previews (PDF, Video HTTP Range 206, Audio, CSV) and directory 
   }
 });
 
-test('computeAdaptiveInlineMermaidSize fills horizontal space while guarding extreme aspect ratios', () => {
-  // Wide flowchart LR (1450x480) inside 792px column -> fills 100% of available width
+test('computeAdaptiveInlineMermaidSize fits wide diagrams and caps upscale of narrow ones', () => {
+  // Wider than the column: still shrink to the frame
   const wide = computeAdaptiveInlineMermaidSize(1450, 480, 792, 900);
   assert.equal(wide.width, 792);
   assert.equal(wide.height, Math.round(480 * (792 / 1450)));
 
-  // Medium diagram (480x260) inside 792px Normal column & 1050px Wide column -> scales up to fill 100% width
+  // Narrower than the column: grow at most MERMAID_INLINE_MAX_UPSCALE, not to 100% width
   const medNormal = computeAdaptiveInlineMermaidSize(480, 260, 792, 900);
-  assert.equal(medNormal.width, 792);
+  assert.equal(medNormal.width, Math.round(480 * MERMAID_INLINE_MAX_UPSCALE));
+  assert.ok(medNormal.width < 792);
   const medWide = computeAdaptiveInlineMermaidSize(480, 260, 1050, 900);
-  assert.equal(medWide.width, 1050);
+  assert.equal(medWide.width, Math.round(480 * MERMAID_INLINE_MAX_UPSCALE));
 
-  // Tiny 2-node diagram (180x50) inside 1050px column -> capped at 2.6x so text stays balanced
   const tiny = computeAdaptiveInlineMermaidSize(180, 50, 1050, 900);
-  assert.equal(tiny.width, Math.round(180 * 2.6));
+  assert.equal(tiny.width, Math.round(180 * MERMAID_INLINE_MAX_UPSCALE));
+  assert.ok(tiny.scale <= MERMAID_INLINE_MAX_UPSCALE);
 
-  // Very tall vertical flowchart (360x1000) -> upscaled moderately without 3-screen height explosion
+  // 4-node vertical flowchart (320x464) inside a ~790px column must not jump to the frame
+  const narrowStack = computeAdaptiveInlineMermaidSize(320, 464, 790, 1000);
+  assert.ok(narrowStack.scale <= MERMAID_INLINE_MAX_UPSCALE);
+  assert.ok(narrowStack.width < 520);
+  assert.ok(narrowStack.height <= MERMAID_INLINE_MAX_HEIGHT);
+
+  // Already-tall diagram stays at its natural size instead of growing past the comfort height
   const tall = computeAdaptiveInlineMermaidSize(360, 1000, 1050, 900);
-  assert.ok(tall.width >= 450 && tall.width < 1050);
-  assert.ok(tall.height <= 1250);
+  assert.equal(tall.width, 360);
+  assert.equal(tall.height, 1000);
+
+  // ↔ Expand may still grow a narrow diagram toward the wider frame
+  const expanded = computeAdaptiveInlineMermaidSize(320, 464, 1200, 1000, { expanded: true });
+  assert.ok(expanded.width > narrowStack.width);
+  assert.ok(expanded.scale <= 2.6);
 });
 
 test('Pinned sessions API persists star order and folder-entries API lists directory contents safely', async () => {
