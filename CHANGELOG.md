@@ -4,6 +4,23 @@ All notable changes to **Antigravity Session Preview (`agy-session-preview`)** w
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-07
+
+### Added
+- **Tools popup**: `/btw`, `/context`, and `/usage` open in a window attached to the `Tools` button. Clicking elsewhere leaves it open. `/context` and `/usage` use a fixed size; `/btw` grows with its notes.
+- **Resizable Outline**: Drag the line on the left of the Outline to change its width. The width is remembered.
+- **Document path**: Docs / Clips shows the open file's full path above the document, in the same style as the link preview popup.
+
+### Changed
+- **Short tables fill the pane**: When every cell already fits and the columns still add up short of the reading width, the whole table grows to fill it. A table that still wraps is unchanged.
+- **Narrow Mermaid diagrams stay nearer their natural size**: The default inline view no longer stretches a short graph to the reading column. `↔ Expand` can still grow it.
+
+### Fixed
+- **New sessions stay at the top of their project** for the rest of the open window, instead of being appended under older sessions.
+- **Isolated subagent worktrees** stay in the parent project's session, instead of appearing as their own project named `subagent-Isolated-...`.
+- **Pipes inside inline code** no longer split a table cell, so the code highlight stays on the filename.
+- **File links in table cells** stay inside the cell. The sidebar pill wraps onto the next line instead of painting over the next column.
+
 ## [0.4.4] - 2026-11-29
 
 ### Added
