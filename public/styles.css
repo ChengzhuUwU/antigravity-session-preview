@@ -1023,6 +1023,35 @@ html, body {
   background: var(--accent-soft);
 }
 
+/* A link plus its sidebar pill must stay inside a fitted table cell.
+   The pill is nowrap, so an unwrapped row paints into the next column. */
+.table-card :is(td, th) {
+  overflow: hidden;
+}
+
+.table-card :is(td, th) .code-link-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  row-gap: 3px;
+  vertical-align: baseline;
+}
+
+.table-card :is(td, th) .code-link-group > .local-file-link,
+.table-card :is(td, th) .code-link-group > .mention-chip {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.table-card :is(td, th) .open-sidebar-pill {
+  max-width: 100%;
+  white-space: normal;
+}
+
 /* High-Level Execution Process Fold Container */
 .process-fold-card {
   border: 1px solid var(--border);
