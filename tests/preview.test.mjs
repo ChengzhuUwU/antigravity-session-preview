@@ -1792,6 +1792,49 @@ test('reading a session clears it, and a finished run does not light the project
   assert.equal(oldArrival.seen, 40);
 });
 
+test('a subagent result stays read and does not light Unread', () => {
+  const now = 1_700_000_000_000;
+  const freshSub = nextConversationReadState({
+    steps: 40,
+    running: false,
+    viewed: false,
+    prevSeen: undefined,
+    wasUnread: false,
+    updatedAt: now - 30_000,
+    now,
+    stayRead: true,
+  });
+  assert.equal(freshSub.unread, false);
+  assert.equal(freshSub.seen, 40);
+
+  const finishedSub = nextConversationReadState({
+    steps: 80,
+    running: false,
+    viewed: false,
+    wasRunning: true,
+    prevSeen: 70,
+    wasUnread: false,
+    now,
+    stayRead: true,
+  });
+  assert.equal(finishedSub.unread, false);
+  assert.equal(finishedSub.seen, 80);
+  assert.equal(finishedSub.trackRunning, false);
+
+  const cleared = nextConversationReadState({
+    steps: 80,
+    running: false,
+    viewed: false,
+    prevSeen: 0,
+    wasUnread: true,
+    now,
+    stayRead: true,
+  });
+  assert.equal(cleared.unread, false);
+  assert.equal(cleared.seen, 80);
+  assert.equal(cleared.changed, true);
+});
+
 test('project highlight follows visible sessions, not hidden older ones or collapsed subagents', () => {
   const unreadIds = new Set(['recent', 'older', 'sub']);
   const sessions = [

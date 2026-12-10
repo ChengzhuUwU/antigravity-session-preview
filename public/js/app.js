@@ -1296,6 +1296,7 @@ function applyConversationReadState(c, now = Date.now()) {
     wasUnread: state.unreadConvIds.has(id),
     updatedAt: c.updatedAt || 0,
     now,
+    stayRead: Boolean(c.isSubagent),
   });
 
   if (next.trackRunning) state.prevRunningIds.add(id);

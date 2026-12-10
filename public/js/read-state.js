@@ -10,6 +10,9 @@
  * The project folder uses the same rule, and only for rows the user can
  * already see. Collapsed subagents and sessions behind "older" do not keep
  * the folder highlighted after the visible ones have been read.
+ *
+ * A subagent passes `stayRead`. Its result catches up to the current step
+ * count and never lights Unread, including a run that just finished.
  */
 
 const FRESH_UNREAD_MS = 5 * 60 * 1000;
@@ -23,12 +26,13 @@ export function nextConversationReadState({
   wasUnread = false,
   updatedAt = 0,
   now = 0,
+  stayRead = false,
 } = {}) {
   const safeSteps = Math.max(0, Number(steps) || 0);
   const hadSeen = prevSeen !== undefined && prevSeen !== null && Number.isFinite(Number(prevSeen));
   const seenBefore = hadSeen ? Math.max(0, Number(prevSeen) || 0) : undefined;
 
-  if (viewed) {
+  if (viewed || stayRead) {
     const seen = Math.max(seenBefore || 0, safeSteps);
     return {
       unread: false,
