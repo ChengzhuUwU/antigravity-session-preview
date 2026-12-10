@@ -4,6 +4,23 @@ All notable changes to **Antigravity Session Preview (`agy-session-preview`)** w
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-10
+
+### Added
+- **Resizable `/btw` window**: Drag the left edge, bottom edge, or lower-left corner. The size is remembered. Double-click the corner to fit the notes again. `/context` and `/usage` stay fixed.
+- **Resizable link popup**: Drag any edge or corner of the hyperlink preview. The size is remembered, and double-clicking the lower-right mark restores the default. The scrollbar sits beside the resize edge.
+- **Draggable project order**: Drag the grip beside a project name. The order is remembered. `Unassigned` stays last, and pinned sessions stay above the projects.
+
+### Changed
+- **A project with a new session returns to the top**: An already listed project moves up when a new root session appears in it. Subagents do not move the project. A dragged order holds until that happens.
+- **Mermaid wheel**: An inline diagram no longer captures ordinary trackpad scrolling. Pinch-zoom still zooms it. The reading column scrolls immediately instead of animating every trackpad tick.
+
+### Fixed
+- **Live status while the agent is still working**: A transcript that has not yet recorded the new turn no longer clears a session the database still marks active. Hook updates are recorded before the transcript is parsed, so a long read does not drop the next thinking or tool event.
+- **Subagent results stay read**: A finished subagent does not light Unread on its row or its project.
+- **`/btw` forks stay out of the project list**: A side question is an internal conversation without a parent, so it no longer appears as its own session. Subagents still stay under their parent.
+- **Table links**: A file link and its sidebar pill stack inside a fitted cell, so the pill does not paint over the filename.
+
 ## [0.4.5] - 2026-12-07
 
 ### Added
