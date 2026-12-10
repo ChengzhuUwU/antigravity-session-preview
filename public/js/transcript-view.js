@@ -1811,7 +1811,12 @@ export class TranscriptRenderer {
     // Track elapsed start time for the actively running / waiting-decision turn (NEVER forcibly collapse user-expanded process cards!)
     for (const turn of visibleTurns) {
       const tailItem = turn.items[turn.items.length - 1];
-      const endedWithFinalReply = Boolean(tailItem?.kind === 'markdown' && !tailItem.intermediate && view?.summary?.activeStatus !== 'running');
+      const endedWithFinalReply = Boolean(
+        tailItem?.kind === 'markdown' &&
+        !tailItem.intermediate &&
+        view?.summary?.activeStatus !== 'running' &&
+        !isRunning
+      );
       const turnWaiting = Boolean(turn.id === lastTurn?.id && isWaitingSummary);
       const turnRunning = Boolean(
         turn.id === lastTurn?.id &&
@@ -1926,7 +1931,12 @@ export class TranscriptRenderer {
 
     for (const turn of visibleTurns) {
       const tailItem = turn.items[turn.items.length - 1];
-      const endedWithFinalReply = Boolean(tailItem?.kind === 'markdown' && !tailItem.intermediate && view?.summary?.activeStatus !== 'running');
+      const endedWithFinalReply = Boolean(
+        tailItem?.kind === 'markdown' &&
+        !tailItem.intermediate &&
+        view?.summary?.activeStatus !== 'running' &&
+        !isRunning
+      );
       const isTurnWaitingDecision = Boolean(turn.id === lastTurn?.id && isWaitingSummary);
       const isTurnRunning = Boolean(
         turn.id === lastTurn?.id &&

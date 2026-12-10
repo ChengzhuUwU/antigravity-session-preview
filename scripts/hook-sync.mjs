@@ -201,7 +201,7 @@ function forwardToServer(port, payloadObj, cliToken = '') {
         port,
         path: '/api/hook-event',
         method: 'POST',
-        timeout: 250,
+        timeout: 800,
         headers,
       },
       (res) => {

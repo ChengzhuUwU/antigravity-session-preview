@@ -1454,7 +1454,11 @@ function patchConversationSidebarState(convId, { hookState, stepCount, activeSta
   const nextHook = hookState !== undefined ? hookState : cur.hookState;
   const hookRunning = isHookActivelyRunning(nextHook);
   const hookStopped = nextHook?.phase === 'stopped';
-  const nextActive = hookRunning || activeStatus === 'running' || activeStatus === 'waiting_decision' || (cur.active && !hookStopped && activeStatus !== 'idle' && activeStatus !== 'canceled');
+  const transcriptRunning = activeStatus === 'running' || activeStatus === 'waiting_decision';
+  const transcriptCanceled = activeStatus === 'canceled';
+  // An idle transcript snapshot must not clear a session that is still running.
+  // The new turn is often missing until the model writes the next step.
+  const nextActive = hookRunning || transcriptRunning || (Boolean(cur.active) && !hookStopped && !transcriptCanceled);
   const nextSteps = stepCount != null ? Math.max(cur.stepCount || 0, stepCount) : cur.stepCount;
   const nextUpdated = Math.max(cur.updatedAt || 0, updatedAt || 0, nextHook?.updatedAt || 0);
 
@@ -2097,24 +2101,31 @@ function applyHookPhase(hookState, viewSummary = undefined) {
     setLiveBadge(t('stoppedCanceledPhase'), 'idle');
     return;
   }
-  if (!hookState || !hookState.phase || summary?.activeStatus === 'canceled') {
-    setLiveBadge(t('liveSync'), 'live');
-    return;
-  }
-  const ageMs = Date.now() - (hookState.updatedAt || 0);
-  if (ageMs > 60000 && hookState.phase !== 'stopped') {
-    setLiveBadge(t('liveSync'), 'live');
-    return;
-  }
-  if (hookState.phase === 'thinking') {
+  const phase = hookState?.phase || '';
+  const ageMs = hookState?.updatedAt ? Date.now() - hookState.updatedAt : Infinity;
+  const freshFor = (phase === 'tool_done' || phase === 'between_steps') ? 30000 : 75000;
+  const fresh = Boolean(phase && phase !== 'stopped' && phase !== 'idle' && phase !== 'started' && ageMs <= freshFor);
+  if (fresh && (phase === 'thinking' || phase === 'between_steps')) {
     setLiveBadge(t('thinkingPhase'), 'active');
-  } else if (hookState.phase === 'running_tool') {
-    setLiveBadge(t('runningToolPhase', { tool: hookState.toolName || 'tool' }), 'active');
-  } else if (hookState.phase === 'tool_done') {
-    setLiveBadge(t('toolDonePhase', { tool: hookState.toolName || 'tool' }), 'live');
-  } else {
-    setLiveBadge(t('liveSync'), 'live');
+    return;
   }
+  if (fresh && phase === 'running_tool') {
+    setLiveBadge(t('runningToolPhase', { tool: hookState.toolName || 'tool' }), 'active');
+    return;
+  }
+  if (fresh && phase === 'tool_done') {
+    setLiveBadge(t('toolDonePhase', { tool: hookState.toolName || 'tool' }), 'active');
+    return;
+  }
+  if (summary?.activeStatus === 'running') {
+    setLiveBadge(t('sidebarRunningBadge'), 'active');
+    return;
+  }
+  if (!phase || summary?.activeStatus === 'canceled') {
+    setLiveBadge(t('liveSync'), 'live');
+    return;
+  }
+  setLiveBadge(t('liveSync'), 'live');
 }
 
 function syncUrlState(paramsObj) {

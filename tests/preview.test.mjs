@@ -22,7 +22,7 @@ import {
   stripAnsi,
 } from '../server/custom-preview.mjs';
 import { PreviewAuthManager } from '../server/auth.mjs';
-import { classifyFile, resolveSafeFilePath, startStandaloneServer } from '../server/app.mjs';
+import { classifyFile, hookPhaseIsRunning, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, startStandaloneServer } from '../server/app.mjs';
 import {
   buildPickerLaunch,
   cleanPickedPath,
@@ -823,6 +823,41 @@ test('buildNormalizedView extracts live update_steps checklist and marks in-flig
   const viewNext = buildNormalizedView(steps);
   assert.equal(viewNext.turns[0].planSteps.doneCount, 1);
   assert.equal(viewNext.turns[0].planSteps.activeTitle, 'Pack & push tag');
+});
+
+test('a database-active session stays running when the transcript has not caught up', () => {
+  const now = 1_700_000_000_000;
+  assert.equal(hookPhaseIsRunning('thinking', now - 10_000, now), true);
+  assert.equal(hookPhaseIsRunning('thinking', now - 80_000, now), false);
+  assert.equal(promoteIdleRunning('idle', true), 'running');
+  assert.equal(promoteIdleRunning('waiting_decision', true), 'waiting_decision');
+  assert.equal(promoteIdleRunning('canceled', true), 'canceled');
+
+  assert.equal(resolveListedSessionActive({
+    dbActive: true,
+    hookPhase: 'thinking',
+    hookUpdatedAt: now - 80_000,
+    runtimeStatus: 'idle',
+    runtimeUpdatedAt: now - 1000,
+    now,
+  }), true);
+
+  assert.equal(resolveListedSessionActive({
+    dbActive: true,
+    hookPhase: 'stopped',
+    hookUpdatedAt: now - 2000,
+    runtimeStatus: 'running',
+    runtimeUpdatedAt: now - 1000,
+    now,
+  }), false);
+
+  assert.equal(resolveListedSessionActive({
+    dbActive: false,
+    hookPhase: '',
+    runtimeStatus: 'running',
+    runtimeUpdatedAt: now - 1000,
+    now,
+  }), true);
 });
 
 test('Live hook events enrich /api/conversations active status and hookState in real time', async () => {

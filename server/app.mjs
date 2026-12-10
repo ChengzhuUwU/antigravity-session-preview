@@ -111,6 +111,42 @@ const BLOCKED_PATH_SEGMENTS = [
   /^\/etc\/(?:shadow|passwd|sudoers)/i,
 ];
 
+export function hookPhaseIsRunning(phase, updatedAt = 0, now = Date.now()) {
+  if (!phase || phase === 'stopped' || phase === 'idle' || phase === 'started') return false;
+  const maxAge = (phase === 'tool_done' || phase === 'between_steps') ? 30000 : 75000;
+  if (now - (updatedAt || 0) > maxAge) return false;
+  return phase === 'thinking' || phase === 'running_tool' || phase === 'tool_done' || phase === 'between_steps';
+}
+
+/**
+ * Sidebar running flag.
+ * A transcript that has not yet recorded the new turn must not hide a session
+ * the database still marks active. A recent Stop hook still wins, so cancel
+ * does not wait for the database.
+ */
+export function resolveListedSessionActive({
+  dbActive = false,
+  hookPhase = '',
+  hookUpdatedAt = 0,
+  runtimeStatus = '',
+  runtimeUpdatedAt = 0,
+  now = Date.now(),
+} = {}) {
+  const hookAge = now - (hookUpdatedAt || 0);
+  if (hookPhase === 'stopped' && hookUpdatedAt && hookAge < 15000) return false;
+  if (hookPhaseIsRunning(hookPhase, hookUpdatedAt, now)) return true;
+  const runtimeAge = now - (runtimeUpdatedAt || 0);
+  const runtimeFresh = runtimeUpdatedAt && runtimeAge < (runtimeStatus === 'waiting_decision' ? 3600000 : 45000);
+  if (runtimeFresh && (runtimeStatus === 'running' || runtimeStatus === 'waiting_decision')) return true;
+  return Boolean(dbActive);
+}
+
+/** The open reader should keep its live footer while a run is still going. */
+export function promoteIdleRunning(activeStatus, externallyRunning) {
+  if (activeStatus === 'idle' && externallyRunning) return 'running';
+  return activeStatus || 'idle';
+}
+
 function sendJson(res, status, data, extraHeaders = {}) {
   const body = JSON.stringify(data);
   res.writeHead(status, {
@@ -672,11 +708,73 @@ export function createPreviewEngine({
   const serverBootId = `${process.pid}-${Date.now()}`;
 
   function isHookPhaseRunning(hs) {
-    if (!hs || !hs.phase) return false;
-    if (hs.phase === 'stopped' || hs.phase === 'idle' || hs.phase === 'started') return false;
-    const maxAge = (hs.phase === 'tool_done' || hs.phase === 'between_steps') ? 30000 : 75000;
-    if (Date.now() - (hs.updatedAt || 0) > maxAge) return false;
-    return hs.phase === 'thinking' || hs.phase === 'running_tool' || hs.phase === 'tool_done' || hs.phase === 'between_steps';
+    if (!hs?.phase) return false;
+    return hookPhaseIsRunning(hs.phase, hs.updatedAt || 0);
+  }
+
+  function sessionExternallyRunning(convId, flavor, taskTail) {
+    const hs = liveHookStates.get(convId) || null;
+    if (hs?.phase === 'stopped' && Date.now() - (hs.updatedAt || 0) < 15000) return false;
+    if (isHookPhaseRunning(hs) || taskTail) return true;
+    const dbState = getCachedRunState(convId, flavor || 'antigravity-cli');
+    return Boolean(dbState.found && dbState.active);
+  }
+
+  function readAndBroadcastTranscript(convId, flavorHint) {
+    const resolved = resolveConversationDir(convId, flavorHint);
+    if (!resolved) return;
+    const tPath = resolveTranscriptPath(resolved.dir);
+    if (!tPath || !existsSync(tPath)) return;
+    const st = statSync(tPath);
+    const taskTail = readActiveTaskLogTail(resolved.dir);
+    const readOpts = computeRuntimeReadOpts(convId, resolved.flavor, st.mtimeMs, taskTail);
+    const externallyRunning = sessionExternallyRunning(convId, resolved.flavor, taskTail);
+    const prev = streamSnapshots.get(convId);
+    const taskSig = taskTail ? `${taskTail.filename}:${taskTail.size}` : '';
+    if (
+      prev &&
+      prev.tPath === tPath &&
+      prev.size === st.size &&
+      prev.mtimeMs === st.mtimeMs &&
+      prev.taskSig === taskSig &&
+      prev.sessionStopped === readOpts.sessionStopped &&
+      prev.userCanceled === readOpts.userCanceled &&
+      prev.externalActive === externallyRunning
+    ) {
+      return;
+    }
+    const { view, updatedAt } = reader.read(tPath, readOpts);
+    if (view?.summary) {
+      view.summary.activeStatus = promoteIdleRunning(view.summary.activeStatus, externallyRunning);
+    }
+    streamSnapshots.set(convId, {
+      tPath,
+      size: st.size,
+      mtimeMs: st.mtimeMs,
+      taskSig,
+      sessionStopped: readOpts.sessionStopped,
+      userCanceled: readOpts.userCanceled,
+      externalActive: externallyRunning,
+    });
+    const mergedUpdatedAt = Math.max(updatedAt, taskTail?.updatedAt || 0, readOpts.sessionStopped ? Date.now() : 0);
+    liveConvRuntime.set(convId, {
+      stepCount: view?.summary?.totalSteps || 0,
+      activeStatus: view?.summary?.activeStatus || 'idle',
+      pendingDecision: view?.summary?.pendingDecision || null,
+      updatedAt: mergedUpdatedAt,
+    });
+    broadcastEvent(
+      'transcript',
+      {
+        conversationId: convId,
+        flavor: resolved.flavor,
+        updatedAt: mergedUpdatedAt,
+        view,
+        hookState: liveHookStates.get(convId) || null,
+        liveTaskLog: taskTail,
+      },
+      (c) => !c.convId || c.convId === convId
+    );
   }
 
   function getCachedRunState(convId, flavor = 'antigravity-cli') {
@@ -735,19 +833,15 @@ export function createPreviewEngine({
     const enriched = convs.map((c) => {
       const hs = liveHookStates.get(c.id) || null;
       const rt = liveConvRuntime.get(c.id) || null;
-      const hookActive = isHookPhaseRunning(hs);
       const hookRecentlyStopped = Boolean(hs && hs.phase === 'stopped' && now - (hs.updatedAt || 0) < 15000);
-      const rtStopped = Boolean(
-        rt &&
-        (rt.activeStatus === 'canceled' || rt.activeStatus === 'idle') &&
-        (rt.updatedAt || 0) >= (c.updatedAt || 0)
-      );
-      const rtActive = Boolean(
-        rt &&
-        (rt.activeStatus === 'running' || rt.activeStatus === 'waiting_decision') &&
-        now - (rt.updatedAt || 0) < (rt.activeStatus === 'waiting_decision' ? 3600000 : 45000)
-      );
-      const active = hookActive || rtActive || (c.active && !hookRecentlyStopped && !rtStopped);
+      const active = resolveListedSessionActive({
+        dbActive: Boolean(c.active),
+        hookPhase: hs?.phase || '',
+        hookUpdatedAt: hs?.updatedAt || 0,
+        runtimeStatus: rt?.activeStatus || '',
+        runtimeUpdatedAt: rt?.updatedAt || 0,
+        now,
+      });
       const waitingDecision = hookRecentlyStopped
         ? null
         : (rt?.activeStatus === 'waiting_decision'
@@ -791,24 +885,7 @@ export function createPreviewEngine({
     if (!watchers.has(tPath)) {
       let timer = null;
       const emitUpdate = () => {
-        try {
-          const st = existsSync(tPath) ? statSync(tPath) : null;
-          const taskTail = readActiveTaskLogTail(resolved.dir);
-          const readOpts = computeRuntimeReadOpts(convId, resolved.flavor, st?.mtimeMs || 0, taskTail);
-          const { view, updatedAt } = reader.read(tPath, readOpts);
-          broadcastEvent(
-            'transcript',
-            {
-              conversationId: convId,
-              flavor: resolved.flavor,
-              updatedAt,
-              view,
-              hookState: liveHookStates.get(convId) || null,
-              liveTaskLog: taskTail,
-            },
-            (c) => !c.convId || c.convId === convId
-          );
-        } catch {}
+        try { readAndBroadcastTranscript(convId, resolved.flavor); } catch {}
       };
 
       try {
@@ -881,60 +958,7 @@ export function createPreviewEngine({
     }
 
     for (const [convId, flavorHint] of watchedConvs.entries()) {
-      try {
-        const resolved = resolveConversationDir(convId, flavorHint);
-        if (!resolved) continue;
-        const tPath = resolveTranscriptPath(resolved.dir);
-        if (!tPath || !existsSync(tPath)) continue;
-
-        const st = statSync(tPath);
-        const hookState = liveHookStates.get(convId) || null;
-        const taskTail = readActiveTaskLogTail(resolved.dir);
-        const taskSig = taskTail ? `${taskTail.filename}:${taskTail.size}` : '';
-        const readOpts = computeRuntimeReadOpts(convId, resolved.flavor, st.mtimeMs, taskTail);
-
-        const prev = streamSnapshots.get(convId);
-        if (
-          prev &&
-          prev.tPath === tPath &&
-          prev.size === st.size &&
-          prev.mtimeMs === st.mtimeMs &&
-          prev.taskSig === taskSig &&
-          prev.sessionStopped === readOpts.sessionStopped &&
-          prev.userCanceled === readOpts.userCanceled
-        ) {
-          continue;
-        }
-
-        streamSnapshots.set(convId, {
-          tPath,
-          size: st.size,
-          mtimeMs: st.mtimeMs,
-          taskSig,
-          sessionStopped: readOpts.sessionStopped,
-          userCanceled: readOpts.userCanceled,
-        });
-        const { view, updatedAt } = reader.read(tPath, readOpts);
-        const mergedUpdatedAt = Math.max(updatedAt, taskTail?.updatedAt || 0, readOpts.sessionStopped ? Date.now() : 0);
-        liveConvRuntime.set(convId, {
-          stepCount: view?.summary?.totalSteps || 0,
-          activeStatus: view?.summary?.activeStatus || 'idle',
-          pendingDecision: view?.summary?.pendingDecision || null,
-          updatedAt: mergedUpdatedAt,
-        });
-        broadcastEvent(
-          'transcript',
-          {
-            conversationId: convId,
-            flavor: resolved.flavor,
-            updatedAt: mergedUpdatedAt,
-            view,
-            hookState,
-            liveTaskLog: taskTail,
-          },
-          (c) => !c.convId || c.convId === convId
-        );
-      } catch {}
+      try { readAndBroadcastTranscript(convId, flavorHint); } catch {}
     }
 
     // Check conversation_summaries.db + WAL + SHM every ~900ms so left sidebar session status stays live
@@ -1160,6 +1184,12 @@ export function createPreviewEngine({
       }
       const readOpts = computeRuntimeReadOpts(convId, resolved.flavor, tStat?.mtimeMs || 0, liveTaskLog);
       const { view, updatedAt } = reader.read(tPath, readOpts);
+      if (view?.summary) {
+        view.summary.activeStatus = promoteIdleRunning(
+          view.summary.activeStatus,
+          sessionExternallyRunning(convId, resolved.flavor, liveTaskLog),
+        );
+      }
       const artifacts = listArtifacts(resolved.dir);
       const allConvs = listConversations(resolved.flavor, 1000);
       const catalogEntry = allConvs.find((c) => c.id === convId);
@@ -1622,35 +1652,13 @@ export function createPreviewEngine({
           invalidateRunStateCache(convId);
           liveHookStates.set(convId, hookState);
           broadcastEvent('hook', { conversationId: convId, hookState });
-
-          const resolved = resolveConversationDir(convId);
-          const tPath = payload.transcriptPath || (resolved ? resolveTranscriptPath(resolved.dir) : null);
-          if (tPath && existsSync(tPath)) {
-            const st = statSync(tPath);
-            const taskTail = resolved ? readActiveTaskLogTail(resolved.dir) : null;
-            const flavor = resolved?.flavor || 'antigravity-cli';
-            const readOpts = computeRuntimeReadOpts(convId, flavor, st.mtimeMs, taskTail);
-            const { view, updatedAt } = reader.read(tPath, readOpts);
-            streamSnapshots.set(convId, {
-              tPath,
-              size: st.size,
-              mtimeMs: st.mtimeMs,
-              taskSig: taskTail ? `${taskTail.filename}:${taskTail.size}` : '',
-              sessionStopped: readOpts.sessionStopped,
-              userCanceled: readOpts.userCanceled,
-            });
-            liveConvRuntime.set(convId, {
-              stepCount: view?.summary?.totalSteps || 0,
-              activeStatus: view?.summary?.activeStatus || 'idle',
-              pendingDecision: view?.summary?.pendingDecision || null,
-              updatedAt: Math.max(updatedAt, hookState.updatedAt),
-            });
-            broadcastEvent(
-              'transcript',
-              { conversationId: convId, flavor, updatedAt, view, hookState, liveTaskLog: taskTail },
-              (c) => !c.convId || c.convId === convId
-            );
-          }
+          // Answer before parsing the transcript. The hook caller gives up
+          // quickly, and a long parse was dropping the next thinking/tool event.
+          sendJson(res, 200, { ok: true });
+          setImmediate(() => {
+            try { readAndBroadcastTranscript(convId); } catch {}
+          });
+          return;
         }
         return sendJson(res, 200, { ok: true });
       } catch (err) {
