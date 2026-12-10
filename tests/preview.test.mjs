@@ -31,7 +31,7 @@ import {
   resolveNativeFilePicker,
   runNativeFilePicker,
 } from '../server/file-picker.mjs';
-import { createSidebarOrder, inheritSubagentProjectLabels, isIsolatedSubagentLocation, noteSidebarRoster, sortGroupsBySidebarOrder } from '../public/js/sidebar-order.js';
+import { createSidebarOrder, inheritSubagentProjectLabels, isIsolatedSubagentLocation, moveSidebarProject, noteSidebarRoster, sortGroupsBySidebarOrder } from '../public/js/sidebar-order.js';
 import { SavedTurnStore } from '../server/saved-turns.mjs';
 import {
   compareVersions,
@@ -1727,8 +1727,8 @@ test('sidebar order stays fixed after open and new projects insert at the top', 
   ];
   noteSidebarRoster(withNewSession, order);
   assert.deepEqual(sidebarKeys(withNewSession, order), [
-    { key: 'C', ids: ['z'] },
     { key: 'A', ids: ['x3', 'x', 'x2'] },
+    { key: 'C', ids: ['z'] },
     { key: 'B', ids: ['y'] },
     { key: 'Unassigned', ids: ['u'] },
   ]);
@@ -1747,14 +1747,38 @@ test('sidebar order stays fixed after open and new projects insert at the top', 
   ];
   noteSidebarRoster(withTwoNewSessions, order);
   assert.deepEqual(sidebarKeys(withTwoNewSessions, order), [
-    { key: 'C', ids: ['z'] },
     { key: 'A', ids: ['x5', 'x4', 'x3', 'x', 'x2'] },
+    { key: 'C', ids: ['z'] },
     { key: 'B', ids: ['y'] },
     { key: 'Unassigned', ids: ['u'] },
   ]);
 
   noteSidebarRoster([], order);
-  assert.deepEqual(order.projects, ['C', 'A', 'B', 'Unassigned']);
+  assert.deepEqual(order.projects, ['A', 'C', 'B', 'Unassigned']);
+
+  assert.equal(moveSidebarProject(order, 'B', 'C'), true);
+  assert.deepEqual(order.projects, ['A', 'B', 'C', 'Unassigned']);
+  assert.equal(moveSidebarProject(order, 'A', 'Unassigned'), true);
+  assert.deepEqual(order.projects, ['B', 'C', 'A', 'Unassigned']);
+  assert.equal(moveSidebarProject(order, 'Unassigned', 'B'), false);
+  noteSidebarRoster([
+    sidebarGroup('B', [{ id: 'y', updatedAt: 1 }]),
+    sidebarGroup('D', [{ id: 'd', updatedAt: 9 }]),
+    sidebarGroup('C', [{ id: 'z', updatedAt: 1 }]),
+    sidebarGroup('A', [{ id: 'x', updatedAt: 1 }]),
+    sidebarGroup('Unassigned', [{ id: 'u', updatedAt: 1 }]),
+  ], order);
+  assert.deepEqual(order.projects, ['D', 'B', 'C', 'A', 'Unassigned']);
+
+  noteSidebarRoster([
+    sidebarGroup('B', [{ id: 'y', updatedAt: 1 }]),
+    sidebarGroup('D', [{ id: 'd', updatedAt: 9 }]),
+    sidebarGroup('C', [{ id: 'z', updatedAt: 1 }, { id: 'z2', updatedAt: 50, isSubagent: false }]),
+    sidebarGroup('A', [{ id: 'x', updatedAt: 1 }, { id: 'x9', updatedAt: 80, isSubagent: true }]),
+    sidebarGroup('Unassigned', [{ id: 'u', updatedAt: 1 }, { id: 'u2', updatedAt: 90 }]),
+  ], order);
+  assert.deepEqual(order.projects, ['C', 'D', 'B', 'A', 'Unassigned']);
+  assert.deepEqual(order.sessions.get('C'), ['z2', 'z']);
 });
 
 test('reading a session clears it, and a finished run does not light the project again', () => {
