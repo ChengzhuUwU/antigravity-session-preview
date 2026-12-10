@@ -875,12 +875,19 @@ export function bindPanZoomViewport(viewportEl, canvasEl, { wheelRequiresModifie
     viewportEl.classList.remove('panning');
   });
 
+  // Inline diagrams must not register a cancelable wheel listener: a trackpad
+  // sends a wheel event per pixel, and a non-passive listener makes the browser
+  // wait for script before scrolling. Pinch-zoom (ctrl/meta/alt) still zooms.
+  // The fullscreen modal cancels the wheel so the page does not scroll behind it.
   viewportEl.addEventListener('wheel', (e) => {
-    if (wheelRequiresModifier && !(e.ctrlKey || e.metaKey || e.altKey)) return;
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-    zoomBy(factor, e.clientX, e.clientY);
-  }, { passive: false });
+    const zoomGesture = e.ctrlKey || e.metaKey || e.altKey;
+    if (wheelRequiresModifier && !zoomGesture) return;
+    if (!wheelRequiresModifier && e.cancelable) e.preventDefault();
+    const pixels = e.deltaMode === 1 ? e.deltaY * 16 : (e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY);
+    if (!pixels) return;
+    // One mouse notch is about 100px, which matches the previous 14% step.
+    zoomBy(Math.exp(-pixels * 0.0015), e.clientX, e.clientY);
+  }, { passive: wheelRequiresModifier });
 
   const setTransform = (nextScale, nextTx = 0, nextTy = 0) => {
     state.scale = Math.min(6, Math.max(0.2, nextScale));
