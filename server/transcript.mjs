@@ -16,6 +16,47 @@ export function getBrainRoot(flavor = 'antigravity-cli') {
   return join(getGeminiRoot(), safeFlavor, 'brain');
 }
 
+/**
+ * /btw forks are stored as internal brain directories without a parent session.
+ * Real subagents are also internal, but they keep a parent id or agent name.
+ */
+export function shouldHideFromSessionList({
+  isInternal = false,
+  parentConversationId = '',
+  agentName = '',
+} = {}) {
+  if (!isInternal) return false;
+  if (String(parentConversationId || '').trim()) return false;
+  if (String(agentName || '').trim()) return false;
+  return true;
+}
+
+const internalConversationCache = new Map();
+
+function internalConversationIds(flavor) {
+  const safeFlavor = ALLOWED_FLAVORS.includes(flavor) ? flavor : 'antigravity-cli';
+  const metaPath = join(getGeminiRoot(), safeFlavor, 'cache', 'conversation_metadata.json');
+  let mtimeMs = 0;
+  try {
+    mtimeMs = statSync(metaPath).mtimeMs;
+  } catch {
+    return new Set();
+  }
+  const cached = internalConversationCache.get(safeFlavor);
+  if (cached && cached.mtimeMs === mtimeMs) return cached.ids;
+  const ids = new Set();
+  try {
+    const parsed = JSON.parse(readFileSync(metaPath, 'utf8'));
+    for (const [id, entry] of Object.entries(parsed?.conversations || {})) {
+      if (entry?.is_internal && id) ids.add(id);
+    }
+  } catch {
+    // A missing or partial metadata file should not hide real sessions.
+  }
+  internalConversationCache.set(safeFlavor, { mtimeMs, ids });
+  return ids;
+}
+
 export function detectFlavors() {
   const root = getGeminiRoot();
   const found = [];
@@ -224,6 +265,7 @@ export function listConversations(flavor = 'antigravity-cli', limit = 1000) {
   const projects = loadProjectMetadata();
   const seen = new Set();
   const items = [];
+  const internalIds = internalConversationIds(safeFlavor);
 
   if (existsSync(dbPath)) {
     let db;
@@ -276,6 +318,13 @@ export function listConversations(flavor = 'antigravity-cli', limit = 1000) {
         const parentId = (r.parent_conversation_id || '').trim();
         const isSubagent = Boolean(parentId);
         const agentName = (r.agent_name || '').trim();
+        if (shouldHideFromSessionList({
+          isInternal: internalIds.has(id),
+          parentConversationId: parentId,
+          agentName,
+        })) {
+          continue;
+        }
         let title = (r.title || '').trim();
         if (!title) {
           const prev = cleanSnippet(r.preview || '');
@@ -330,6 +379,7 @@ export function listConversations(flavor = 'antigravity-cli', limit = 1000) {
     try {
       for (const id of readdirSync(brainRoot)) {
         if (seen.has(id) || !SAFE_ID_RE.test(id)) continue;
+        if (shouldHideFromSessionList({ isInternal: internalIds.has(id) })) continue;
         const convDir = join(brainRoot, id);
         const tPath = resolveTranscriptPath(convDir);
         if (!tPath) continue;

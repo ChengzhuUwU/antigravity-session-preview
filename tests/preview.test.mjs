@@ -11,6 +11,7 @@ import {
   buildNormalizedView,
   normalizeToolArgs,
   scheduleLabelFromPrompt,
+  shouldHideFromSessionList,
   unquoteToolArg,
 } from '../server/transcript.mjs';
 import {
@@ -56,6 +57,20 @@ import {
 } from '../public/js/markdown.js';
 import { buildBtwSavedTurn, btwForkConversationId, formatPromptPlainText, formatResponsePlainText, formatTurnPlainText, isLongUserPrompt } from '../public/js/transcript-view.js';
 import { execFileSync } from 'node:child_process';
+
+test('a /btw fork stays out of the session list but a subagent does not', () => {
+  assert.equal(shouldHideFromSessionList({ isInternal: true }), true);
+  assert.equal(shouldHideFromSessionList({
+    isInternal: true,
+    parentConversationId: '532533d2-618d-4b32-a69f-24f483d4beaa',
+    agentName: 'research',
+  }), false);
+  assert.equal(shouldHideFromSessionList({ isInternal: false }), false);
+  assert.equal(shouldHideFromSessionList({
+    isInternal: true,
+    agentName: 'research',
+  }), false);
+});
 
 test('unquoteToolArg and normalizeToolArgs handle JSON-quoted and plain strings', () => {
   assert.equal(unquoteToolArg('"C:\\\\Users\\\\foo.txt"'), 'C:\\Users\\foo.txt');
