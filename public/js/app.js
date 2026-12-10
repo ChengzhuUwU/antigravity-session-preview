@@ -21,7 +21,7 @@ import {
   renderPresentationViewer,
 } from './doc-viewers.js';
 import { TranscriptRenderer, appendLeadOutlineItem, buildBtwSavedTurn, btwForkConversationId, formatCompactTokens, renderCliInsightsHtml } from './transcript-view.js';
-import { createSidebarOrder, inheritSubagentProjectLabels, isIsolatedSubagentLocation, noteSidebarRoster, sortGroupsBySidebarOrder } from './sidebar-order.js';
+import { createSidebarOrder, inheritSubagentProjectLabels, isIsolatedSubagentLocation, moveSidebarProject, noteSidebarRoster, sortGroupsBySidebarOrder } from './sidebar-order.js';
 import { folderShowsUnread, nextConversationReadState } from './read-state.js';
 
 const isSidecar = Boolean(window.sidecar && typeof window.sidecar.fetch === 'function');
@@ -274,6 +274,23 @@ const resolvedInitialPalette = rawSavedPalette === 'custom'
   : rawSavedPalette;
 
 const initialTypography = loadInitialTypography();
+const PROJECT_ORDER_KEY = 'amp-project-order';
+
+function loadSidebarOrder() {
+  const order = createSidebarOrder();
+  try {
+    const raw = JSON.parse(localStorage.getItem(PROJECT_ORDER_KEY) || '[]');
+    if (Array.isArray(raw)) {
+      order.projects = raw.filter((key) => typeof key === 'string' && key && key !== 'Unassigned');
+    }
+  } catch {}
+  return order;
+}
+
+function saveSidebarProjectOrder() {
+  const keys = (state.sidebarOrder.projects || []).filter((key) => key && key !== 'Unassigned');
+  try { localStorage.setItem(PROJECT_ORDER_KEY, JSON.stringify(keys)); } catch {}
+}
 
 const state = {
   mode: 'sessions', // 'sessions' | 'docs'
@@ -335,7 +352,8 @@ const state = {
   sidebarPointerInside: false,
   sidebarMouseDown: false,
   sidebarDirtyWhileHovered: false,
-  sidebarOrder: createSidebarOrder(),
+  sidebarOrder: loadSidebarOrder(),
+  dragProjectKey: null,
   filePickerAvailable: true,
   mdSource: localStorage.getItem('amp-md-source') === '1',
   pendingFocusTarget: null,
@@ -1830,19 +1848,25 @@ function renderSidebarList() {
       : (groupHasRunning
           ? `<span class="folder-status-wrap" title="${escapeHtml(t('sidebarRunningBadge'))}">${APPLE_SPINNER_SVG}</span>`
           : (groupHasUnread ? `<span class="status-dot unread-completed" title="${escapeHtml(t('unreadBadge'))}"></span>` : ''));
+    const dragHandle = grp.key === 'Unassigned'
+      ? ''
+      : `<span class="project-drag-handle" draggable="true" data-drag-project="${escapeHtml(grp.key)}" title="${escapeHtml(t('dragProjectTip'))}">⠿</span>`;
 
     return `<div class="project-folder" data-project-key="${escapeHtml(grp.key)}" data-open="${isOpen}">
-      <button type="button" class="project-folder-header" data-toggle-project="${escapeHtml(grp.key)}" title="${escapeHtml(folderTooltip)}">
-        <span class="project-folder-left">
-          ${CHEVRON_SVG}
-          <span class="project-folder-name">${escapeHtml(grp.label)}</span>
-          ${groupRunningDot}
-        </span>
-        <span class="project-folder-meta">
-          <span>${escapeHtml(formatCompactDate(grp.latestUpdatedAt))}</span>
-          <span class="project-folder-count">${displayCount}</span>
-        </span>
-      </button>
+      <div class="project-folder-bar">
+        ${dragHandle}
+        <button type="button" class="project-folder-header" data-toggle-project="${escapeHtml(grp.key)}" title="${escapeHtml(folderTooltip)}">
+          <span class="project-folder-left">
+            ${CHEVRON_SVG}
+            <span class="project-folder-name">${escapeHtml(grp.label)}</span>
+            ${groupRunningDot}
+          </span>
+          <span class="project-folder-meta">
+            <span>${escapeHtml(formatCompactDate(grp.latestUpdatedAt))}</span>
+            <span class="project-folder-count">${displayCount}</span>
+          </span>
+        </button>
+      </div>
       <div class="project-folder-body">
         ${rowsHtml}
         ${orphanHtml}
@@ -3495,6 +3519,127 @@ function openFullscreenMermaid(svgEl) {
   });
 }
 
+const FILE_PREVIEW_SIZE_KEY = 'amp-file-preview-size';
+const FILE_PREVIEW_MIN_W = 480;
+const FILE_PREVIEW_MIN_H = 320;
+
+function filePreviewSizeLimits() {
+  return {
+    minW: Math.min(FILE_PREVIEW_MIN_W, Math.max(280, window.innerWidth - 16)),
+    minH: Math.min(FILE_PREVIEW_MIN_H, Math.max(200, window.innerHeight - 16)),
+    maxW: Math.max(280, window.innerWidth - 16),
+    maxH: Math.max(200, window.innerHeight - 16),
+  };
+}
+
+function clampFilePreviewSize(width, height) {
+  const limits = filePreviewSizeLimits();
+  return {
+    w: Math.round(Math.max(limits.minW, Math.min(limits.maxW, width))),
+    h: Math.round(Math.max(limits.minH, Math.min(limits.maxH, height))),
+  };
+}
+
+function readFilePreviewSize() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FILE_PREVIEW_SIZE_KEY) || 'null');
+    if (!saved || !Number.isFinite(Number(saved.w)) || !Number.isFinite(Number(saved.h))) return null;
+    return clampFilePreviewSize(Number(saved.w), Number(saved.h));
+  } catch {
+    return null;
+  }
+}
+
+function applySavedFilePreviewSize(panel) {
+  const saved = readFilePreviewSize();
+  if (!saved) {
+    panel.style.width = '';
+    panel.style.height = '';
+    return;
+  }
+  panel.style.width = `${saved.w}px`;
+  panel.style.height = `${saved.h}px`;
+}
+
+function popupResizeCursor(dir) {
+  if (dir === 'n' || dir === 's') return 'ns-resize';
+  if (dir === 'e' || dir === 'w') return 'ew-resize';
+  if (dir === 'nw' || dir === 'se') return 'nwse-resize';
+  return 'nesw-resize';
+}
+
+function initFilePreviewResizer() {
+  const panel = el('file-preview-panel');
+  if (!panel) return;
+  applySavedFilePreviewSize(panel);
+
+  let drag = null;
+
+  panel.addEventListener('mousedown', (e) => {
+    const handle = e.target.closest('[data-popup-resize]');
+    if (!handle || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = panel.getBoundingClientRect();
+    drag = {
+      dir: handle.dataset.popupResize || 'se',
+      startX: e.clientX,
+      startY: e.clientY,
+      startW: rect.width,
+      startH: rect.height,
+      moved: false,
+    };
+    document.body.style.userSelect = 'none';
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      panel.classList.add('popup-resizing');
+      document.body.style.cursor = popupResizeCursor(drag.dir);
+    }
+    let nextW = drag.startW;
+    let nextH = drag.startH;
+    if (drag.dir.includes('e')) nextW = drag.startW + dx * 2;
+    if (drag.dir.includes('w')) nextW = drag.startW - dx * 2;
+    if (drag.dir.includes('s')) nextH = drag.startH + dy * 2;
+    if (drag.dir.includes('n')) nextH = drag.startH - dy * 2;
+    const next = clampFilePreviewSize(nextW, nextH);
+    panel.style.width = `${next.w}px`;
+    panel.style.height = `${next.h}px`;
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    panel.classList.remove('popup-resizing');
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+    if (!moved) return;
+    const rect = panel.getBoundingClientRect();
+    try {
+      localStorage.setItem(FILE_PREVIEW_SIZE_KEY, JSON.stringify({
+        w: Math.round(rect.width),
+        h: Math.round(rect.height),
+      }));
+    } catch {}
+  });
+
+  panel.addEventListener('dblclick', (e) => {
+    if (!e.target.closest('[data-popup-resize]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { localStorage.removeItem(FILE_PREVIEW_SIZE_KEY); } catch {}
+    panel.style.width = '';
+    panel.style.height = '';
+  });
+}
+
 function initMermaidModalResizer() {
   const panel = el('mermaid-modal-panel');
   const maxBtn = el('mmd-modal-maximize');
@@ -3611,6 +3756,135 @@ function renderToolsMenu() {
   }
 }
 
+const BTW_POPUP_SIZE_KEY = 'amp-btw-popup-size';
+const BTW_POPUP_MIN_W = 300;
+const BTW_POPUP_MIN_H = 180;
+let btwPopupDrag = null;
+
+function btwPopupLimits(drawer) {
+  const rect = drawer.getBoundingClientRect();
+  const visible = rect.width > 0 && rect.height > 0;
+  const right = visible ? rect.right : window.innerWidth;
+  const top = visible ? rect.top : 56;
+  return {
+    maxW: Math.max(BTW_POPUP_MIN_W, right - 8),
+    maxH: Math.max(BTW_POPUP_MIN_H, window.innerHeight - top - 8),
+  };
+}
+
+function clampBtwPopupSize(drawer, width, height) {
+  const limits = btwPopupLimits(drawer);
+  return {
+    w: Math.round(Math.max(BTW_POPUP_MIN_W, Math.min(limits.maxW, width))),
+    h: Math.round(Math.max(BTW_POPUP_MIN_H, Math.min(limits.maxH, height))),
+  };
+}
+
+function readBtwPopupSize() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(BTW_POPUP_SIZE_KEY) || 'null');
+    if (!saved || !Number.isFinite(Number(saved.w)) || !Number.isFinite(Number(saved.h))) return null;
+    return { w: Number(saved.w), h: Number(saved.h) };
+  } catch {
+    return null;
+  }
+}
+
+function clearBtwPopupSize(drawer) {
+  drawer.style.width = '';
+  drawer.style.height = '';
+  delete drawer.dataset.btwSized;
+}
+
+function applyBtwPopupSize(drawer) {
+  if (!drawer || btwPopupDrag) return;
+  if (drawer.dataset.cliTool !== 'btw') {
+    clearBtwPopupSize(drawer);
+    return;
+  }
+  const saved = readBtwPopupSize();
+  if (!saved) {
+    clearBtwPopupSize(drawer);
+    return;
+  }
+  const next = clampBtwPopupSize(drawer, saved.w, saved.h);
+  drawer.dataset.btwSized = '1';
+  drawer.style.width = `${next.w}px`;
+  drawer.style.height = `${next.h}px`;
+}
+
+function btwResizeCursor(dir) {
+  if (dir === 'w') return 'ew-resize';
+  if (dir === 's') return 'ns-resize';
+  return 'nesw-resize';
+}
+
+function initBtwPopupResizer() {
+  const drawer = el('cli-tools-drawer');
+  if (!drawer) return;
+
+  drawer.addEventListener('mousedown', (e) => {
+    const handle = e.target.closest('[data-btw-resize]');
+    if (!handle || drawer.dataset.cliTool !== 'btw') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = drawer.getBoundingClientRect();
+    btwPopupDrag = {
+      dir: handle.dataset.btwResize || 'sw',
+      startX: e.clientX,
+      startY: e.clientY,
+      startW: rect.width,
+      startH: rect.height,
+      moved: false,
+    };
+    document.body.style.userSelect = 'none';
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!btwPopupDrag) return;
+    const drag = btwPopupDrag;
+    const dw = drag.dir.includes('w') ? drag.startX - e.clientX : 0;
+    const dh = drag.dir.includes('s') ? e.clientY - drag.startY : 0;
+    if (!drag.moved && Math.abs(dw) < 2 && Math.abs(dh) < 2) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      drawer.style.width = `${Math.round(drag.startW)}px`;
+      drawer.style.height = `${Math.round(drag.startH)}px`;
+      drawer.dataset.btwSized = '1';
+      drawer.classList.add('btw-resizing');
+      document.body.style.cursor = btwResizeCursor(drag.dir);
+    }
+    const next = clampBtwPopupSize(drawer, drag.startW + dw, drag.startH + dh);
+    drawer.style.width = `${next.w}px`;
+    drawer.style.height = `${next.h}px`;
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!btwPopupDrag) return;
+    const moved = btwPopupDrag.moved;
+    btwPopupDrag = null;
+    drawer.classList.remove('btw-resizing');
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+    if (!moved) return;
+    const rect = drawer.getBoundingClientRect();
+    try {
+      localStorage.setItem(BTW_POPUP_SIZE_KEY, JSON.stringify({
+        w: Math.round(rect.width),
+        h: Math.round(rect.height),
+      }));
+    } catch {}
+  });
+
+  drawer.addEventListener('dblclick', (e) => {
+    if (!e.target.closest('[data-btw-resize]')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { localStorage.removeItem(BTW_POPUP_SIZE_KEY); } catch {}
+    clearBtwPopupSize(drawer);
+  });
+}
+
 function renderCliToolsDrawer() {
   const drawer = el('cli-tools-drawer');
   renderToolsMenu();
@@ -3619,6 +3893,7 @@ function renderCliToolsDrawer() {
   const viewMatches = !viewConvId || viewConvId === state.activeConvId;
   if (state.mode !== 'sessions' || !state.activeCliToolTab || !state.currentViewData?.view || !viewMatches) {
     drawer.classList.add('hidden');
+    if (!btwPopupDrag) clearBtwPopupSize(drawer);
     return;
   }
 
@@ -3632,6 +3907,11 @@ function renderCliToolsDrawer() {
     state.currentViewData.artifacts,
     state.currentBaseDir
   );
+  const resizeHtml = tab === 'btw' ? `
+    <div class="btw-resize-handle btw-resize-w" data-btw-resize="w" title="${escapeHtml(t('btwResizeTip'))}"></div>
+    <div class="btw-resize-handle btw-resize-s" data-btw-resize="s" title="${escapeHtml(t('btwResizeTip'))}"></div>
+    <div class="btw-resize-handle btw-resize-sw" data-btw-resize="sw" title="${escapeHtml(t('btwResizeTip'))}"></div>
+  ` : '';
 
   drawer.innerHTML = `
     <div class="cli-tools-drawer-inner">
@@ -3645,7 +3925,9 @@ function renderCliToolsDrawer() {
       </div>
       <div class="cli-tools-popup-body">${bodyHtml}</div>
     </div>
+    ${resizeHtml}
   `;
+  applyBtwPopupSize(drawer);
   enhanceMarkdownDom(drawer, resolvedTheme());
 }
 
@@ -4106,7 +4388,9 @@ async function bootstrap() {
   attachCodeCardInteractions(el('cli-tools-drawer'), mdCallbacks);
   initSidePaneResizer();
   initTocResizer();
+  initBtwPopupResizer();
   syncTocResizer();
+  initFilePreviewResizer();
   initMermaidModalResizer();
 
   // Password Lock Overlay listeners
@@ -4335,12 +4619,29 @@ async function bootstrap() {
   sessionListEl?.addEventListener('scroll', hideDocHoverPopover);
 
   sessionListEl?.addEventListener('dragstart', (e) => {
+    const projectHandle = e.target.closest?.('[data-drag-project]');
+    if (projectHandle && state.mode === 'sessions') {
+      state.dragProjectKey = projectHandle.dataset.dragProject || '';
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', state.dragProjectKey); } catch {}
+      projectHandle.closest('.project-folder')?.classList.add('project-dragging');
+      return;
+    }
     const card = e.target.closest('[data-doc-card]');
     if (!card || !state.docsManageMode) return;
     state.dragDocId = card.dataset.docCard;
     e.dataTransfer.effectAllowed = 'move';
   });
   sessionListEl?.addEventListener('dragover', (e) => {
+    if (state.dragProjectKey) {
+      const folder = e.target.closest?.('.project-folder[data-project-key]');
+      if (!folder || folder.dataset.projectKey === state.dragProjectKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      sessionListEl.querySelectorAll('.project-folder.drag-over').forEach((n) => n.classList.remove('drag-over'));
+      folder.classList.add('drag-over');
+      return;
+    }
     if (!state.dragDocId || !state.docsManageMode) return;
     const card = e.target.closest('[data-doc-card]');
     if (!card || card.dataset.docCard === state.dragDocId) return;
@@ -4350,8 +4651,25 @@ async function bootstrap() {
   });
   sessionListEl?.addEventListener('dragleave', (e) => {
     e.target.closest?.('.doc-item-card')?.classList.remove('drag-over');
+    e.target.closest?.('.project-folder')?.classList.remove('drag-over');
   });
   sessionListEl?.addEventListener('drop', async (e) => {
+    if (state.dragProjectKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      sessionListEl.querySelectorAll('.project-folder.drag-over, .project-folder.project-dragging').forEach((n) => {
+        n.classList.remove('drag-over', 'project-dragging');
+      });
+      const folder = e.target.closest?.('.project-folder[data-project-key]');
+      const fromKey = state.dragProjectKey;
+      state.dragProjectKey = null;
+      if (!folder) return;
+      if (moveSidebarProject(state.sidebarOrder, fromKey, folder.dataset.projectKey)) {
+        saveSidebarProjectOrder();
+        renderSidebarList();
+      }
+      return;
+    }
     if (!state.dragDocId || !state.docsManageMode) return;
     e.preventDefault();
     e.stopPropagation();
@@ -4381,7 +4699,11 @@ async function bootstrap() {
   });
   sessionListEl?.addEventListener('dragend', () => {
     state.dragDocId = null;
+    state.dragProjectKey = null;
     sessionListEl.querySelectorAll('.doc-item-card.drag-over').forEach((n) => n.classList.remove('drag-over'));
+    sessionListEl.querySelectorAll('.project-folder.drag-over, .project-folder.project-dragging').forEach((n) => {
+      n.classList.remove('drag-over', 'project-dragging');
+    });
   });
 
   sessionListEl?.addEventListener('keydown', (e) => {
@@ -4959,11 +5281,11 @@ async function bootstrap() {
 
   // External OS File Drag-and-Drop onto window
   document.addEventListener('dragover', (e) => {
-    if (state.dragDocId) return;
+    if (state.dragDocId || state.dragProjectKey) return;
     e.preventDefault();
   });
   document.addEventListener('drop', async (e) => {
-    if (state.dragDocId) return;
+    if (state.dragDocId || state.dragProjectKey) return;
     e.preventDefault();
 
     const uriList = (e.dataTransfer?.getData('text/uri-list') || '').split(/\r?\n/).find((l) => l && !l.startsWith('#'));

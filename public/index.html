@@ -161,7 +161,15 @@
 
   <!-- Popup File Preview Modal (opened when clicking hyperlinks directly) -->
   <div id="file-preview-modal" class="modal-backdrop hidden">
-    <div class="modal-panel file-preview-panel">
+    <div id="file-preview-panel" class="modal-panel file-preview-panel">
+      <div class="popup-resize-handle popup-resize-n" data-popup-resize="n"></div>
+      <div class="popup-resize-handle popup-resize-s" data-popup-resize="s"></div>
+      <div class="popup-resize-handle popup-resize-e" data-popup-resize="e"></div>
+      <div class="popup-resize-handle popup-resize-w" data-popup-resize="w"></div>
+      <div class="popup-resize-handle popup-resize-nw" data-popup-resize="nw"></div>
+      <div class="popup-resize-handle popup-resize-ne" data-popup-resize="ne"></div>
+      <div class="popup-resize-handle popup-resize-sw" data-popup-resize="sw"></div>
+      <div class="popup-resize-handle popup-resize-se" data-popup-resize="se" data-i18n-title="popupResizeTip" title="Drag to resize · Double-click to reset"></div>
       <div class="modal-header">
         <div class="side-preview-titles" style="min-width:0;flex:1;">
           <strong id="popup-preview-title" class="side-preview-title">Preview</strong>

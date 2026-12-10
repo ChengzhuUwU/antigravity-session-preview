@@ -26,6 +26,7 @@ const MESSAGES = {
     pinSessionTip: 'Star to pin session above projects',
     unpinSessionTip: 'Unpin session',
     collapseProjectsBtn: '⊟ Collapse all',
+    dragProjectTip: 'Drag to reorder projects',
     expandProjectsBtn: '⊞ Expand',
     collapseProjectsTip: 'Collapse every project folder and hide sessions older than 3 days. Click again to expand the project folders.',
     browseBtn: '📂 Browse…',
@@ -111,6 +112,7 @@ const MESSAGES = {
     jumpBottomTip: 'Jump to Bottom',
     toolsBtn: 'Tools',
     toolsTip: 'CLI Session Tools (/btw, /context, /usage)',
+    btwResizeTip: 'Drag the edges to resize · Double-click to fit the notes again',
     secSessionCmds: 'Session Commands',
     cmdBtwDesc: 'Side Questions',
     cmdContextDesc: 'Context Window',
@@ -192,6 +194,7 @@ const MESSAGES = {
     mmdResizeTip: 'Drag to resize modal · Double-click to reset size',
 
     // File & Rich Media Previews (Popup, Split Sidebar, Paste Modal)
+    popupResizeTip: 'Drag to resize · Double-click to reset',
     openFolderBtn: '📂 Folder',
     folderOpenedBtn: '✓ Opened',
     openFolderTip: 'Reveal file in system file manager',
@@ -349,6 +352,7 @@ const MESSAGES = {
     pinSessionTip: '点亮星标，将该会话置顶在项目列表上方',
     unpinSessionTip: '取消置顶该会话',
     collapseProjectsBtn: '⊟ 折叠项目&会话',
+    dragProjectTip: '拖动调整项目顺序',
     expandProjectsBtn: '⊞ 展开项目',
     collapseProjectsTip: '折叠全部项目，并收起项目内 3 天前的会话。再次点击展开项目。',
     browseBtn: '📂 浏览…',
@@ -434,6 +438,7 @@ const MESSAGES = {
     jumpBottomTip: '跳转到底部',
     toolsBtn: '工具',
     toolsTip: 'CLI 会话工具 (/btw, /context, /usage)',
+    btwResizeTip: '拖拽边缘调整大小 · 双击恢复按笔记撑开',
     secSessionCmds: '会话状态命令',
     cmdBtwDesc: '侧边提问记录',
     cmdContextDesc: '上下文窗口占用',
@@ -515,6 +520,7 @@ const MESSAGES = {
     mmdResizeTip: '拖拽自由调节大图窗口尺寸 · 双击重置默认大小',
 
     // File & Rich Media Previews (Popup, Split Sidebar, Paste Modal)
+    popupResizeTip: '拖拽调整大小 · 双击恢复默认大小',
     openFolderBtn: '📂 目录',
     folderOpenedBtn: '✓ 已打开',
     openFolderTip: '在系统资源管理器中打开并定位文件',

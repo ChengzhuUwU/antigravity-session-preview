@@ -419,6 +419,40 @@ html, body {
   overflow: hidden;
 }
 
+.project-folder-bar {
+  display: flex;
+  align-items: stretch;
+  background: var(--bg-subtle);
+}
+
+.project-folder-bar .project-folder-header {
+  background: transparent;
+  padding-left: 4px;
+}
+
+.project-drag-handle {
+  cursor: grab;
+  color: var(--text-faint);
+  font-size: 0.85rem;
+  padding: 0 4px 0 8px;
+  display: flex;
+  align-items: center;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.project-drag-handle:active {
+  cursor: grabbing;
+}
+
+.project-folder.project-dragging {
+  opacity: 0.55;
+}
+
+.project-folder.drag-over {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
 .project-folder-header {
   width: 100%;
   border: none;
@@ -472,7 +506,7 @@ html, body {
   color: var(--text-muted);
 }
 
-.project-folder[data-open="true"] > .project-folder-header .chevron-icon {
+.project-folder[data-open="true"] .project-folder-header .chevron-icon {
   transform: rotate(90deg);
 }
 
@@ -2396,14 +2430,64 @@ mark.find-hit.current {
 
 /* Popup File Preview Modal */
 .file-preview-panel {
+  position: relative;
   width: min(960px, 94vw);
   height: min(84vh, 860px);
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  min-width: min(480px, calc(100vw - 16px));
+  min-height: min(320px, calc(100vh - 16px));
+}
+
+.file-preview-panel.popup-resizing {
+  border-color: var(--accent);
+}
+
+.popup-resize-handle {
+  position: absolute;
+  z-index: 15;
+  touch-action: none;
+}
+
+.popup-resize-n { top: 0; left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+.popup-resize-s { bottom: 0; left: 14px; right: 14px; height: 6px; cursor: ns-resize; }
+.popup-resize-e { right: 0; top: 14px; bottom: 14px; width: 8px; cursor: ew-resize; }
+.popup-resize-w { left: 0; top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+.popup-resize-nw { top: 0; left: 0; width: 14px; height: 14px; cursor: nwse-resize; z-index: 16; }
+.popup-resize-ne { top: 0; right: 0; width: 14px; height: 14px; cursor: nesw-resize; z-index: 16; }
+.popup-resize-sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: nesw-resize; z-index: 16; }
+.popup-resize-se {
+  bottom: 0;
+  right: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  z-index: 16;
+}
+.popup-resize-se::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--text-faint);
+  border-bottom: 2px solid var(--text-faint);
+  opacity: 0.7;
+}
+.popup-resize-se:hover::after,
+.file-preview-panel.popup-resizing .popup-resize-se::after {
+  border-color: var(--accent);
+  opacity: 1;
 }
 
 .popup-preview-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 18px 22px 36px;
+  margin-right: 16px;
+  margin-bottom: 16px;
 }
 
 /* Session CLI Insights (/btw, /context, /usage) */
@@ -2470,6 +2554,16 @@ mark.find-hit.current {
   width: 440px;
   height: auto;
   max-height: min(72vh, 640px);
+  min-width: 300px;
+  min-height: 180px;
+}
+
+.cli-tools-drawer[data-cli-tool="btw"][data-btw-sized="1"] {
+  max-height: none;
+}
+
+.cli-tools-drawer.btw-resizing {
+  border-color: var(--accent);
 }
 
 .cli-tools-drawer-inner {
@@ -2484,6 +2578,10 @@ mark.find-hit.current {
 
 .cli-tools-drawer[data-cli-tool="btw"] .cli-tools-drawer-inner {
   height: auto;
+}
+
+.cli-tools-drawer[data-cli-tool="btw"][data-btw-sized="1"] .cli-tools-drawer-inner {
+  height: 100%;
 }
 
 .cli-tools-popup-head {
@@ -2509,6 +2607,60 @@ mark.find-hit.current {
 .cli-tools-drawer[data-cli-tool="btw"] .cli-tools-popup-body {
   flex: 0 1 auto;
   max-height: calc(min(72vh, 640px) - 46px);
+}
+
+.cli-tools-drawer[data-cli-tool="btw"][data-btw-sized="1"] .cli-tools-popup-body {
+  flex: 1 1 auto;
+  max-height: none;
+}
+
+.btw-resize-handle {
+  position: absolute;
+  z-index: 4;
+  touch-action: none;
+}
+
+.btw-resize-w {
+  left: 0;
+  top: 8px;
+  bottom: 14px;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.btw-resize-s {
+  left: 14px;
+  right: 6px;
+  bottom: 0;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.btw-resize-sw {
+  left: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nesw-resize;
+  z-index: 5;
+}
+
+.btw-resize-sw::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  bottom: 3px;
+  width: 8px;
+  height: 8px;
+  border-left: 2px solid var(--text-faint);
+  border-bottom: 2px solid var(--text-faint);
+  opacity: 0.75;
+}
+
+.btw-resize-sw:hover::after,
+.cli-tools-drawer.btw-resizing .btw-resize-sw::after {
+  border-color: var(--accent);
+  opacity: 1;
 }
 
 .cli-insights-header {
