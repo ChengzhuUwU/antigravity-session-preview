@@ -128,6 +128,12 @@ const MESSAGES = {
     outlineTip: 'Toggle Outline (O)',
     outlineHeader: 'Outline',
     noOutline: 'No outline headings yet',
+    foldHeadingTip: 'Collapse this section',
+    expandHeadingTip: 'Expand this section',
+    foldAllBtn: 'Collapse all',
+    expandAllBtn: 'Expand all',
+    foldAllTip: 'Collapse every heading section',
+    expandAllTip: 'Expand every heading section',
 
     // Password Lock Overlay
     lockTitle: 'Preview Password Required',
@@ -163,6 +169,10 @@ const MESSAGES = {
     unwrapBtn: 'Unwrap',
     copyBtn: 'Copy',
     copiedBtn: 'Copied',
+    copySourceBtn: 'Copy source',
+    copySourceTip: 'Copy this code block’s source',
+    copyTableBtn: 'Copy table',
+    copyTableTip: 'Copy this table as Markdown',
     linesUnit: 'lines',
     tableMeta: '{cols} cols · {rows} rows',
     tableExpandBtn: '↔ Expand',
@@ -195,6 +205,9 @@ const MESSAGES = {
 
     // File & Rich Media Previews (Popup, Split Sidebar, Paste Modal)
     popupResizeTip: 'Drag to resize · Double-click to reset',
+    pinWindowTip: 'Pin this window. Clicking elsewhere will leave it open',
+    unpinWindowTip: 'Unpin. Clicking elsewhere will close it',
+    dragWindowTip: 'Drag to move this window',
     openFolderBtn: '📂 Folder',
     folderOpenedBtn: '✓ Opened',
     openFolderTip: 'Reveal file in system file manager',
@@ -319,6 +332,7 @@ const MESSAGES = {
     usageTip: 'Tip: Local rolling token totals are aggregated directly from session logs; run <code>/usage</code> in the interactive CLI to refresh live cloud quota percentages.',
     btwAttachBtn: 'Attach /copy btw',
     btwAutoHint: 'New <code>/btw</code> answers are captured automatically via plugin hooks; for earlier questions, run <code>/copy btw</code> in CLI and click <strong>Attach /copy btw</strong>.',
+    btwFoldTip: 'Show or hide this side question',
     btwEmpty: 'No <code>/btw</code> side questions recorded for this session yet. Ask <code>/btw &lt;question&gt;</code> in CLI and answers will be archived here automatically.',
     btwManualSummary: '+ Manually attach a <code>/copy btw</code> Side Question & Answer',
     btwQuestionPlaceholder: 'Side question (optional)',
@@ -453,6 +467,12 @@ const MESSAGES = {
     outlineBtn: '大纲',
     outlineTip: '切换右侧大纲栏 (O)',
     outlineHeader: '文档大纲',
+    foldHeadingTip: '折叠这一节',
+    expandHeadingTip: '展开这一节',
+    foldAllBtn: '折叠所有',
+    expandAllBtn: '展开所有',
+    foldAllTip: '折叠所有标题小节',
+    expandAllTip: '展开所有标题小节',
     noOutline: '暂无标题大纲',
 
     // Password Lock Overlay
@@ -489,6 +509,10 @@ const MESSAGES = {
     unwrapBtn: '不换行',
     copyBtn: '复制',
     copiedBtn: '已复制',
+    copySourceBtn: '复制源代码',
+    copySourceTip: '复制这段代码的原文',
+    copyTableBtn: '复制表格',
+    copyTableTip: '复制为规范化的 Markdown 表格',
     linesUnit: '行',
     tableMeta: '{cols} 列 · {rows} 行',
     tableExpandBtn: '↔ 展开',
@@ -521,6 +545,9 @@ const MESSAGES = {
 
     // File & Rich Media Previews (Popup, Split Sidebar, Paste Modal)
     popupResizeTip: '拖拽调整大小 · 双击恢复默认大小',
+    pinWindowTip: '固定窗口，点击页面其他区域也不会关闭',
+    unpinWindowTip: '取消固定，点击页面其他区域会关闭',
+    dragWindowTip: '拖动标题栏以移动窗口',
     openFolderBtn: '📂 目录',
     folderOpenedBtn: '✓ 已打开',
     openFolderTip: '在系统资源管理器中打开并定位文件',
@@ -645,6 +672,7 @@ const MESSAGES = {
     usageTip: '提示：以上为本地会话日志实时聚合的 Token 统计；如需刷新云端实时配额百分比请在 CLI 运行 <code>/usage</code>。',
     btwAttachBtn: '粘贴回答 (/copy btw)',
     btwAutoHint: '新发起的 <code>/btw</code> 回答会由插件 Hook 自动捕获归档；更早的历史提问可在 CLI 运行 <code>/copy btw</code> 后点击右侧按钮固定。',
+    btwFoldTip: '展开或收起这条侧问',
     btwEmpty: '当前会话暂无 <code>/btw</code> 侧边提问记录。在 CLI 中输入 <code>/btw &lt;问题&gt;</code> 后将自动在此归档。',
     btwManualSummary: '+ 手动粘贴保存 <code>/copy btw</code> 问答记录',
     btwQuestionPlaceholder: '侧边提问内容（可选）',

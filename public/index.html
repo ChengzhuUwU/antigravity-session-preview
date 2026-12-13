@@ -63,11 +63,21 @@
           </button>
           <button id="pin-session-btn" class="icon-btn star-pin-btn hidden" type="button" data-i18n-title="pinSessionTip" title="Star to pin session above projects">☆</button>
           <span id="doc-title" class="doc-title" data-i18n="selectSession">Select a session</span>
+          <span id="doc-source-path" class="doc-source-path hidden"></span>
           <span id="live-pill" class="live-pill" data-i18n="connecting">Connecting…</span>
         </div>
 
         <div class="topbar-right">
-          <!-- Unified Persistent Preferences Dropdown (placed immediately to the LEFT of Sync) -->
+          <div id="tools-dropdown-wrap" class="theme-dropdown-wrap">
+            <button id="tools-btn" class="pill-btn" type="button" data-i18n-title="toolsTip" title="CLI Session Tools (/btw, /context, /usage)">
+              <span data-i18n="toolsBtn">Tools</span>
+              <span style="font-size:0.65rem;opacity:0.7;">▾</span>
+            </button>
+            <div id="tools-menu" class="theme-menu hidden" style="width:240px;" role="menu"></div>
+            <div id="cli-tools-drawer" class="cli-tools-drawer float-window hidden"></div>
+          </div>
+
+          <!-- Preferences stays immediately to the LEFT of Sync -->
           <div id="prefs-dropdown-wrap" class="theme-dropdown-wrap">
             <button id="prefs-btn" class="pill-btn" type="button" data-i18n-title="prefsTip" title="Appearance, Typography &amp; Language Preferences">
               <span id="prefs-btn-swatch" class="theme-swatch-dot"></span>
@@ -85,14 +95,6 @@
           <button id="jump-bottom-btn" class="icon-btn" type="button" data-i18n-title="jumpBottomTip" title="Jump to Bottom" aria-label="Jump to Bottom">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13.5h10M8 2.5v8.5M4.5 7.5L8 11l3.5-3.5"/></svg>
           </button>
-          <div id="tools-dropdown-wrap" class="theme-dropdown-wrap">
-            <button id="tools-btn" class="pill-btn" type="button" data-i18n-title="toolsTip" title="CLI Session Tools (/btw, /context, /usage)">
-              <span data-i18n="toolsBtn">Tools</span>
-              <span style="font-size:0.65rem;opacity:0.7;">▾</span>
-            </button>
-            <div id="tools-menu" class="theme-menu hidden" style="width:240px;" role="menu"></div>
-            <div id="cli-tools-drawer" class="cli-tools-drawer hidden"></div>
-          </div>
           <button id="lock-session-btn" class="pill-btn hidden" type="button" data-i18n="lockSessionBtn" data-i18n-title="lockSessionTip" title="Lock preview session">🔒 Lock</button>
           <button id="export-btn" class="pill-btn primary" data-i18n="exportBtn" data-i18n-title="exportTip" title="Export clean Markdown">Export .md</button>
           <button id="toc-toggle-btn" class="pill-btn active" data-i18n="outlineBtn" data-i18n-title="outlineTip" title="Toggle Outline (O)">Outline</button>
@@ -109,6 +111,10 @@
 
       <div class="content-stage">
         <div id="reader-scroll" class="reader-scroll">
+          <div class="fold-all-bar preview-fold-bar" role="group" aria-label="Heading sections">
+            <button type="button" data-fold-all="collapse" data-i18n="foldAllBtn" data-i18n-title="foldAllTip" title="Collapse every heading section">Collapse all</button>
+            <button type="button" data-fold-all="expand" data-i18n="expandAllBtn" data-i18n-title="expandAllTip" title="Expand every heading section">Expand all</button>
+          </div>
           <div id="reader-column" class="reader-column">
             <div class="empty-state">
               <strong data-i18n="readyTitle">Session Preview Ready</strong>
@@ -143,7 +149,13 @@
 
         <div id="toc-resizer" class="toc-resizer" title="Resize outline"></div>
         <aside id="toc-drawer" class="toc-drawer">
-          <div class="toc-header" data-i18n="outlineHeader">Outline</div>
+          <div class="toc-header">
+            <span data-i18n="outlineHeader">Outline</span>
+            <div class="fold-all-bar" role="group" aria-label="Outline sections">
+              <button type="button" data-fold-all="collapse" data-i18n="foldAllBtn" data-i18n-title="foldAllTip" title="Collapse every heading section">Collapse all</button>
+              <button type="button" data-fold-all="expand" data-i18n="expandAllBtn" data-i18n-title="expandAllTip" title="Expand every heading section">Expand all</button>
+            </div>
+          </div>
           <div id="toc-list" class="toc-list"></div>
         </aside>
       </div>
@@ -159,34 +171,7 @@
     <div id="doc-hover-body" class="doc-hover-body assistant-markdown"></div>
   </div>
 
-  <!-- Popup File Preview Modal (opened when clicking hyperlinks directly) -->
-  <div id="file-preview-modal" class="modal-backdrop hidden">
-    <div id="file-preview-panel" class="modal-panel file-preview-panel">
-      <div class="popup-resize-handle popup-resize-n" data-popup-resize="n"></div>
-      <div class="popup-resize-handle popup-resize-s" data-popup-resize="s"></div>
-      <div class="popup-resize-handle popup-resize-e" data-popup-resize="e"></div>
-      <div class="popup-resize-handle popup-resize-w" data-popup-resize="w"></div>
-      <div class="popup-resize-handle popup-resize-nw" data-popup-resize="nw"></div>
-      <div class="popup-resize-handle popup-resize-ne" data-popup-resize="ne"></div>
-      <div class="popup-resize-handle popup-resize-sw" data-popup-resize="sw"></div>
-      <div class="popup-resize-handle popup-resize-se" data-popup-resize="se" data-i18n-title="popupResizeTip" title="Drag to resize · Double-click to reset"></div>
-      <div class="modal-header">
-        <div class="side-preview-titles" style="min-width:0;flex:1;">
-          <strong id="popup-preview-title" class="side-preview-title">Preview</strong>
-          <span id="popup-preview-path" class="side-preview-path"></span>
-        </div>
-        <div class="side-preview-actions">
-          <button id="popup-to-sidebar-btn" class="open-sidebar-pill" type="button" data-i18n="openInSidebar">Open in sidebar</button>
-          <div id="popup-md-view" class="prefs-seg-group hidden" data-md-view-toggle="popup"></div>
-          <button id="popup-reveal-btn" class="code-mini-btn" type="button" data-i18n="openFolderBtn" data-i18n-title="openFolderTip" title="Reveal file in system file manager">📂 Folder</button>
-          <button id="popup-wrap-btn" class="code-mini-btn hidden" type="button" data-i18n="wrapBtn">Wrap</button>
-          <button id="popup-copy-btn" class="code-mini-btn" type="button" data-i18n="copyBtn">Copy</button>
-          <button id="popup-close-btn" class="icon-btn sm" type="button" title="Close (Esc)">✕</button>
-        </div>
-      </div>
-      <div id="popup-preview-body" class="popup-preview-body"></div>
-    </div>
-  </div>
+  <div id="float-layer"></div>
 
   <!-- Open Local File / Paste Markdown Modal -->
   <div id="paste-modal" class="modal-backdrop hidden">

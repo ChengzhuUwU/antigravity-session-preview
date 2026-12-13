@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { get as httpGet, request as httpRequest } from 'node:http';
 import {
   TranscriptReader,
@@ -23,6 +23,7 @@ import {
 } from '../server/custom-preview.mjs';
 import { PreviewAuthManager } from '../server/auth.mjs';
 import { classifyFile, hookPhaseIsRunning, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, startStandaloneServer } from '../server/app.mjs';
+import { expandTableLineBreaks, formatMarkdownTable, mathPlaceholdersToSource, tocFoldVisibility, tocItemHasChildren } from '../public/js/markdown.js';
 import {
   buildPickerLaunch,
   cleanPickedPath,
@@ -55,7 +56,7 @@ import {
   outlineLeadLabel,
   renderMarkdownHtml,
 } from '../public/js/markdown.js';
-import { buildBtwSavedTurn, btwForkConversationId, formatPromptPlainText, formatResponsePlainText, formatTurnPlainText, isLongUserPrompt } from '../public/js/transcript-view.js';
+import { buildBtwSavedTurn, btwForkConversationId, formatPromptPlainText, formatResponsePlainText, formatTurnPlainText, isLongUserPrompt, pickLatestBtwKey } from '../public/js/transcript-view.js';
 import { execFileSync } from 'node:child_process';
 
 test('a /btw fork stays out of the session list but a subagent does not', () => {
@@ -269,6 +270,100 @@ test('resolveSafeFilePath, locateDroppedFileOnDisk, and CustomPreviewStore resol
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a pasted @file path binds that source file and resolves encoded relative images', () => {
+  const root = mkdtempSync(join(tmpdir(), 'amp-at-'));
+  try {
+    const imgDir = join(root, '图片和附件');
+    mkdirSync(imgDir, { recursive: true });
+    writeFileSync(join(imgDir, 'image.png'), 'png');
+    writeFileSync(join(imgDir, 'image 1.png'), 'png2');
+    const mdPath = join(root, 'note.md');
+    const md = '![image\\.png](图片和附件/image.png)\n\n![image\\.png](图片和附件/image%201.png)\n';
+    writeFileSync(mdPath, md);
+
+    const store = new CustomPreviewStore({ persistPath: '' });
+    const clip = store.createOrUpdate({ title: 'note.md', content: md });
+    assert.equal(clip.filePath, '');
+    assert.equal(clip.baseDir, '');
+
+    const bound = store.createOrUpdate({ content: `@${mdPath}` });
+    assert.equal(bound.id, clip.id);
+    assert.equal(bound.filePath, resolve(mdPath));
+    assert.equal(bound.baseDir, resolve(root));
+
+    const quoted = new CustomPreviewStore({ persistPath: '' }).createOrUpdate({ filePath: `"@${mdPath}"` });
+    assert.equal(quoted.filePath, resolve(mdPath));
+    assert.equal(quoted.baseDir, resolve(root));
+
+    const image = resolveSafeFilePath('图片和附件/image.png', bound.baseDir);
+    assert.equal(image.status, 200);
+    assert.equal(image.resolvedPath, resolve(join(imgDir, 'image.png')));
+    const spaced = resolveSafeFilePath('图片和附件/image%201.png', bound.baseDir);
+    assert.equal(spaced.status, 200);
+    assert.equal(spaced.resolvedPath, resolve(join(imgDir, 'image 1.png')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('formatMarkdownTable escapes pipes and keeps alignment', () => {
+  const md = formatMarkdownTable(
+    ['Name', 'Note'],
+    [['a|b', 'line\n2'], ['', 'right']],
+    [null, 'right'],
+  );
+  assert.equal(md, [
+    '| Name | Note |',
+    '| --- | ---: |',
+    '| a\\|b | line \\',
+    '2 |',
+    '|  | right |',
+  ].join('\n'));
+  assert.equal(
+    expandTableLineBreaks(md),
+    [
+      '| Name | Note |',
+      '| --- | ---: |',
+      `| a\\|b | line \u20282 |`,
+      '|  | right |',
+    ].join('\n'),
+  );
+});
+
+test('copied table math stays as latex source instead of rendered markup', () => {
+  const marker = `\uE000MATH_INLINE_0\uE001`;
+  const cell = `value ${marker} tail`;
+  assert.equal(
+    mathPlaceholdersToSource(cell, [{ display: false, expr: 'V^\\pi(s_t)' }]),
+    'value $V^\\pi(s_t)$ tail',
+  );
+});
+
+test('outline folds hide only the deeper headings under a collapsed section', () => {
+  const items = [
+    { id: 'turn', level: 0, depth: 0 },
+    { id: 'h1', level: 1, depth: 1 },
+    { id: 'h2', level: 2, depth: 2 },
+    { id: 'h3', level: 3, depth: 3 },
+    { id: 'h4', level: 3, depth: 4 },
+    { id: 'h2b', level: 2, depth: 2 },
+    { id: 'h1b', level: 1, depth: 1 },
+  ];
+  assert.equal(tocItemHasChildren(items, 1), true);
+  assert.equal(tocItemHasChildren(items, 3), true);
+  assert.equal(tocItemHasChildren(items, 4), false);
+  assert.equal(tocItemHasChildren(items, 6), false);
+
+  const foldedH1 = tocFoldVisibility(items, ['h1']);
+  assert.deepEqual(foldedH1, [false, false, true, true, true, true, false]);
+
+  const foldedH2 = tocFoldVisibility(items, ['h2']);
+  assert.deepEqual(foldedH2, [false, false, false, true, true, false, false]);
+
+  const foldedTurn = tocFoldVisibility(items, ['turn']);
+  assert.deepEqual(foldedTurn, [false, true, true, true, true, true, true]);
 });
 
 test('TranscriptReader reads incrementally when JSONL grows', () => {
@@ -2069,6 +2164,18 @@ test('agy-preview update installs a newer release and leaves unrelated files out
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('the latest /btw card is the one that stays open', () => {
+  assert.equal(pickLatestBtwKey([
+    { key: 'cmd:1:old', time: 10 },
+    { key: 'cmd:2:new', time: 30 },
+    { key: 'note:manual', time: 20 },
+  ]), 'cmd:2:new');
+  assert.equal(pickLatestBtwKey([
+    { key: 'cmd:0:first', time: 0 },
+    { key: 'note:later', time: 0 },
+  ]), 'note:later');
 });
 
 test('a saved /btw keeps the question, answer, and fork id', () => {

@@ -7,6 +7,16 @@ import {
   locateAnchorProbe,
   renderMarkdownHtml,
   enhanceMarkdownDom,
+  installHeadingFoldsDeep,
+  isHeadingFolded,
+  paintFoldButton,
+  clearHeadingFolds,
+  formatMarkdownTable,
+  setHeadingFoldScope,
+  setHeadingFolded,
+  tocFoldVisibility,
+  tocItemHasChildren,
+  toggleHeadingFolded,
   attachCodeCardInteractions,
   bindPanZoomViewport,
   downloadSvgElement,
@@ -20,7 +30,7 @@ import {
   renderSpreadsheetViewer,
   renderPresentationViewer,
 } from './doc-viewers.js';
-import { TranscriptRenderer, appendLeadOutlineItem, buildBtwSavedTurn, btwForkConversationId, formatCompactTokens, renderCliInsightsHtml } from './transcript-view.js';
+import { TranscriptRenderer, appendLeadOutlineItem, buildBtwSavedTurn, btwForkConversationId, formatCompactTokens, noteBtwCardOpen, renderCliInsightsHtml, setBtwOpenScope } from './transcript-view.js';
 import { createSidebarOrder, inheritSubagentProjectLabels, isIsolatedSubagentLocation, moveSidebarProject, noteSidebarRoster, sortGroupsBySidebarOrder } from './sidebar-order.js';
 import { folderShowsUnread, nextConversationReadState } from './read-state.js';
 
@@ -354,6 +364,7 @@ const state = {
   sidebarDirtyWhileHovered: false,
   sidebarOrder: loadSidebarOrder(),
   dragProjectKey: null,
+  btwDrawerKey: '',
   filePickerAvailable: true,
   mdSource: localStorage.getItem('amp-md-source') === '1',
   pendingFocusTarget: null,
@@ -1082,6 +1093,7 @@ function applyLanguage(nextLang) {
       restoreViewportAnchor(el('reader-scroll'), document.querySelector('#reader-column [data-md-stage]'), docAnchor);
     } else {
       el('doc-title').textContent = t('tabDocs');
+      setDocSourcePath('');
       el('reader-column').innerHTML = `<div class="empty-state"><strong>${escapeHtml(t('docsEmptyTitle'))}</strong><span>${t(state.filePickerAvailable ? 'docsEmptyHint' : 'docsEmptyHintNoPicker')}</span></div>`;
     }
   }
@@ -1094,15 +1106,17 @@ function applyLanguage(nextLang) {
       populatePreviewBody(sideBody, state.sideCurrent, 'side-code-view');
     }
   }
-  if (state.popupCurrent && !el('file-preview-modal')?.classList.contains('hidden')) {
-    if (state.popupCurrent.kind === 'directory') {
-      browseFolderInPreview(state.popupCurrent.path, '', 'popup');
+  document.querySelectorAll('.file-float').forEach((win) => {
+    const info = win._info;
+    const popupBody = win.querySelector('[data-float-body]');
+    if (!info || !popupBody) return;
+    if (info.kind === 'directory') {
+      browseFolderInPreview(info.path, '', 'popup', null, win);
     } else {
-      const popupBody = el('popup-preview-body');
-      popupBody._pendingMdAnchor = captureViewportAnchor(popupBody, popupBody?.querySelector('[data-md-stage]'));
-      populatePreviewBody(popupBody, state.popupCurrent, 'popup-code-view');
+      popupBody._pendingMdAnchor = captureViewportAnchor(popupBody, popupBody.querySelector('[data-md-stage]'));
+      populatePreviewBody(popupBody, info, `float-code-${win.dataset.floatId}`);
     }
-  }
+  });
   if (state.pendingFocusTarget && !el('app-toast')?.classList.contains('hidden')) {
     showSwitchPromptToast(state.pendingFocusTarget);
   } else if (state.pendingDecisionAlert && !el('app-toast')?.classList.contains('hidden')) {
@@ -1185,16 +1199,89 @@ function formatCompactDate(ms) {
   return d.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
 }
 
+let latestTocItems = [];
+
+function applyHeadingFoldChrome() {
+  document.querySelectorAll('[data-fold-section]').forEach((section) => {
+    const collapsed = isHeadingFolded(section.dataset.headingId || '');
+    section.classList.toggle('is-collapsed', collapsed);
+    const btn = section.querySelector(':scope > :is(h1, h2, h3, h4, h5, h6, [data-heading-level]) > .md-fold');
+    paintFoldButton(btn, collapsed);
+  });
+  document.querySelectorAll('.turn-block').forEach((turn) => {
+    turn.classList.toggle('is-collapsed', isHeadingFolded(turn.id));
+  });
+}
+
+function foldableHeadingIds() {
+  const ids = new Set();
+  latestTocItems.forEach((it, index) => {
+    if (it?.id && tocItemHasChildren(latestTocItems, index)) ids.add(it.id);
+  });
+  document.querySelectorAll('#reader-column .md-fold[data-fold-heading]').forEach((btn) => {
+    if (btn.dataset.foldHeading) ids.add(btn.dataset.foldHeading);
+  });
+  return [...ids];
+}
+
+function setAllHeadingFolds(folded) {
+  if (folded) {
+    for (const id of foldableHeadingIds()) setHeadingFolded(id, true);
+  } else {
+    clearHeadingFolds();
+  }
+  renderToc(latestTocItems);
+}
+
+function revealFoldedHeading(id) {
+  const target = id ? document.getElementById(id) : null;
+  if (!target) return false;
+  let changed = false;
+  let node = target.parentElement;
+  while (node) {
+    if (node.classList?.contains('md-fold-section') && isHeadingFolded(node.dataset.headingId || '')) {
+      setHeadingFolded(node.dataset.headingId, false);
+      changed = true;
+    }
+    if (node.classList?.contains('turn-block') && isHeadingFolded(node.id)) {
+      setHeadingFolded(node.id, false);
+      changed = true;
+    }
+    node = node.parentElement;
+  }
+  if (changed) {
+    applyHeadingFoldChrome();
+    renderToc(latestTocItems);
+  }
+  return changed;
+}
+
 function renderToc(items) {
   const list = el('toc-list');
-  if (!list) return;
-  if (!items || items.length === 0) {
-    list.innerHTML = `<div style="font-size:0.75rem;color:var(--text-faint);padding:4px 6px;">${escapeHtml(t('noOutline'))}</div>`;
+  latestTocItems = Array.isArray(items) ? items : [];
+  if (!list) {
+    applyHeadingFoldChrome();
     return;
   }
-  list.innerHTML = items.map((it) =>
-    `<button type="button" class="toc-link ${it.isTurn ? 'turn-item' : `level-${it.level}`}" data-target-id="${escapeHtml(it.id)}" title="${escapeHtml(it.fullTitle || it.label)}">${escapeHtml(it.label)}</button>`
-  ).join('');
+  if (latestTocItems.length === 0) {
+    list.innerHTML = `<div style="font-size:0.75rem;color:var(--text-faint);padding:4px 6px;">${escapeHtml(t('noOutline'))}</div>`;
+    applyHeadingFoldChrome();
+    return;
+  }
+  const hidden = tocFoldVisibility(latestTocItems, latestTocItems.filter((it) => isHeadingFolded(it.id)).map((it) => it.id));
+  list.innerHTML = latestTocItems.map((it, index) => {
+    const folded = isHeadingFolded(it.id);
+    const canFold = tocItemHasChildren(latestTocItems, index);
+    const foldHtml = canFold
+      ? `<button type="button" class="toc-fold${folded ? ' is-collapsed' : ''}" data-fold-heading="${escapeHtml(it.id)}" aria-expanded="${folded ? 'false' : 'true'}" title="${escapeHtml(t(folded ? 'expandHeadingTip' : 'foldHeadingTip'))}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button>`
+      : '<span class="toc-fold-spacer"></span>';
+    const levelClass = it.isTurn ? 'turn-item' : `level-${it.level}`;
+    return `<div class="toc-row ${levelClass}${hidden[index] ? ' is-hidden' : ''}">
+      ${foldHtml}
+      <button type="button" class="toc-link ${levelClass}" data-target-id="${escapeHtml(it.id)}" title="${escapeHtml(it.fullTitle || it.label)}">${escapeHtml(it.label)}</button>
+    </div>`;
+  }).join('');
+  applyHeadingFoldChrome();
 }
 
 function syncFlavorSelect() {
@@ -2232,15 +2319,18 @@ function renderFolderListingIntoContainer(bodyEl, listingData, targetMode = 'sid
     } catch {}
   });
 
+  const hostWin = bodyEl.closest('.file-float');
   bodyEl.querySelector('[data-folder-nav]')?.addEventListener('click', (e) => {
-    browseFolderInPreview(e.currentTarget.dataset.folderNav, '', targetMode);
+    browseFolderInPreview(e.currentTarget.dataset.folderNav, '', targetMode, null, hostWin);
   });
 
   bodyEl.querySelectorAll('[data-folder-ent-path]').forEach((row) => {
     row.addEventListener('click', () => {
       const p = row.dataset.folderEntPath;
       if (row.dataset.folderEntDir === '1') {
-        browseFolderInPreview(p, '', targetMode);
+        browseFolderInPreview(p, '', targetMode, null, hostWin);
+      } else if (hostWin) {
+        loadFileIntoWindow(hostWin, p, folder);
       } else if (targetMode === 'popup') {
         openInPopupModal(p, folder);
       } else {
@@ -2254,28 +2344,42 @@ function renderFolderListingIntoContainer(bodyEl, listingData, targetMode = 'sid
   });
 }
 
-async function browseFolderInPreview(folderPath, selectFile = '', targetMode = 'sidebar', preloadedData = null) {
-  const reqId = targetMode === 'popup' ? ++state.popupReqSeq : ++state.sideReqSeq;
+async function browseFolderInPreview(folderPath, selectFile = '', targetMode = 'sidebar', preloadedData = null, win = null) {
+  let stale = () => false;
+  if (win) {
+    const token = String((Number(win.dataset.reqId) || 0) + 1);
+    win.dataset.reqId = token;
+    stale = () => win.dataset.reqId !== token;
+  } else if (targetMode === 'popup') {
+    const reqId = ++state.popupReqSeq;
+    stale = () => reqId !== state.popupReqSeq;
+  } else {
+    const reqId = ++state.sideReqSeq;
+    stale = () => reqId !== state.sideReqSeq;
+  }
   let data = preloadedData;
   if (!data) {
     const qs = new URLSearchParams({ path: folderPath });
     if (selectFile) qs.set('select', selectFile);
     const res = await apiFetch(`/api/folder-entries?${qs.toString()}`);
-    if (targetMode === 'popup' ? reqId !== state.popupReqSeq : reqId !== state.sideReqSeq) return;
+    if (stale()) return;
     if (!res.ok) return;
     data = await res.json();
-    if (targetMode === 'popup' ? reqId !== state.popupReqSeq : reqId !== state.sideReqSeq) return;
+    if (stale()) return;
   }
   const leafName = (data.folder || folderPath).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || folderPath;
   if (targetMode === 'popup') {
-    const modal = el('file-preview-modal');
-    modal?.classList.remove('hidden');
-    state.popupCurrent = { path: data.folder, rawHref: data.folder, baseDir: data.folder, kind: 'directory' };
-    el('popup-preview-title').textContent = t('folderViewTitle', { name: leafName });
-    el('popup-preview-path').textContent = data.folder;
-    el('popup-wrap-btn')?.classList.add('hidden');
-    el('popup-copy-btn')?.classList.add('hidden');
-    renderFolderListingIntoContainer(el('popup-preview-body'), data, 'popup');
+    const host = win || ensureFileFloat();
+    if (!host) return;
+    host._info = { path: data.folder, rawHref: data.folder, baseDir: data.folder, kind: 'directory' };
+    state.popupCurrent = host._info;
+    const titleEl = host.querySelector('[data-float-title]');
+    const pathEl = host.querySelector('[data-float-path]');
+    if (titleEl) titleEl.textContent = t('folderViewTitle', { name: leafName });
+    if (pathEl) pathEl.textContent = data.folder;
+    host.querySelector('[data-float-wrap]')?.classList.add('hidden');
+    host.querySelector('[data-float-copy]')?.classList.add('hidden');
+    renderFolderListingIntoContainer(host.querySelector('[data-float-body]'), data, 'popup');
   } else {
     el('side-preview-pane')?.classList.remove('hidden');
     el('side-resizer')?.classList.remove('hidden');
@@ -2308,7 +2412,7 @@ async function revealInFolder(rawPath, baseDir = '', triggerBtn = null) {
       if (data.folder) {
         try { await navigator.clipboard.writeText(data.folder); } catch {}
       }
-      const inPopup = Boolean(triggerBtn?.closest('#file-preview-modal'));
+      const inPopup = Boolean(triggerBtn?.closest('.file-float'));
       await browseFolderInPreview(data.folder, data.isDirectory ? '' : data.path, inPopup ? 'popup' : 'sidebar', data);
       showToast(t('pathCopiedToast'));
       return;
@@ -2424,6 +2528,8 @@ async function openSavedTurn(id) {
     if (reqId !== state.navSeq || state.activeSavedTurnId !== id) return;
     const turn = record.turn;
     el('doc-title').textContent = record.promptPreview || record.conversationTitle || t('savedTurnsEmptyTitle');
+    setDocSourcePath('');
+    setHeadingFoldScope(`saved:${record.id}`);
     state.currentBaseDir = '';
     transcriptRenderer.render(`saved:${record.id}`, {
       turns: turn ? [turn] : [],
@@ -2435,8 +2541,7 @@ async function openSavedTurn(id) {
         totalOutputTokens: turn?.stats?.tokensOut || 0,
         totalCacheReadTokens: 0,
       },
-    }, { baseDir: '' });
-    renderToc([]);
+    }, { baseDir: '', documentOutline: true });
   } catch (err) {
     if (reqId !== state.navSeq || state.activeSavedTurnId !== id) return;
     el('reader-column').innerHTML = `<div class="notice-banner error">${escapeHtml(err.message)}</div>`;
@@ -2455,6 +2560,7 @@ async function deleteSavedTurn(id) {
   if (state.activeSavedTurnId === id) {
     state.activeSavedTurnId = null;
     el('doc-title').textContent = t('savedTurnsEmptyTitle');
+    setDocSourcePath('');
     el('reader-column').innerHTML = `<div class="empty-state"><strong>${escapeHtml(t('savedTurnsEmptyTitle'))}</strong><span>${escapeHtml(t('savedTurnsEmpty'))}</span></div>`;
     renderToc([]);
   }
@@ -2472,6 +2578,7 @@ async function openConversation(convId, { scrollToLatestUser = true } = {}) {
   }
   state.mode = 'sessions';
   state.activeConvId = convId;
+  setHeadingFoldScope(`conv:${convId}`);
   if (prevConvId !== convId) restoreConversationChrome(convId);
   if (scrollToLatestUser) state.autoFollow = true;
   markConversationAsRead(convId);
@@ -2482,6 +2589,7 @@ async function openConversation(convId, { scrollToLatestUser = true } = {}) {
 
   const meta = state.conversations.find((c) => c.id === convId);
   el('doc-title').textContent = meta?.title || `Session ${convId.slice(0, 8)}`;
+  setDocSourcePath('');
   renderSidebarList();
 
   try {
@@ -2683,8 +2791,10 @@ function syncMarkdownViewControls() {
   });
   const showSide = Boolean(el('side-preview-body')?.querySelector('[data-md-stage]'));
   el('side-md-view')?.classList.toggle('hidden', !showSide);
-  const showPopup = Boolean(el('popup-preview-body')?.querySelector('[data-md-stage]'));
-  el('popup-md-view')?.classList.toggle('hidden', !showPopup);
+  document.querySelectorAll('.file-float').forEach((win) => {
+    const show = Boolean(win.querySelector('[data-float-body] [data-md-stage]'));
+    win.querySelector('[data-float-md-view]')?.classList.toggle('hidden', !show);
+  });
 }
 
 function collectHeadingToc(container, idPrefix) {
@@ -2699,9 +2809,10 @@ function collectHeadingToc(container, idPrefix) {
   headings.forEach((h) => {
     if (!h.id || seenIds.has(h.id)) h.id = `${idPrefix}-h-${++hIdx}`;
     seenIds.add(h.id);
-    const txt = h.textContent.trim();
-    const level = Math.min(3, Number(h.tagName.slice(1)) || 1);
-    toc.push({ id: h.id, label: txt, fullTitle: txt, level, isTurn: false });
+    const depth = Number(h.tagName.slice(1)) || 1;
+    const level = Math.min(3, depth);
+    const txt = h.textContent.replace(/\s+/g, ' ').trim();
+    toc.push({ id: h.id, label: txt, fullTitle: txt, level, depth, isTurn: false });
   });
   return toc;
 }
@@ -2719,7 +2830,9 @@ function buildMarkdownSource(markdown, idPrefix) {
     const heading = !inFence && line.match(/^(#{1,6})[ \t]+(.+?)\s*#*\s*$/);
     if (heading) {
       const span = document.createElement('span');
+      const depth = heading[1].length;
       span.id = `${idPrefix}-src-${toc.length + 1}`;
+      span.dataset.headingLevel = String(depth);
       span.textContent = line;
       pre.appendChild(span);
       const label = heading[2].replace(/[*_`~]/g, '').trim();
@@ -2727,7 +2840,8 @@ function buildMarkdownSource(markdown, idPrefix) {
         id: span.id,
         label,
         fullTitle: label,
-        level: Math.min(3, heading[1].length),
+        level: Math.min(3, depth),
+        depth,
         isTurn: false,
       });
     } else {
@@ -2748,6 +2862,7 @@ function renderMarkdownInto(host) {
   if (sourceMode) {
     const built = buildMarkdownSource(markdown, host._mdPrefix || 'md');
     host.appendChild(built.node);
+    installHeadingFoldsDeep(built.node);
     return built.toc;
   }
 
@@ -2775,7 +2890,9 @@ function renderMarkdownInto(host) {
   });
   enhanceMarkdownDom(article, resolvedTheme());
   host.appendChild(article);
-  return collectHeadingToc(article, host._mdPrefix || 'md');
+  const toc = collectHeadingToc(article, host._mdPrefix || 'md');
+  installHeadingFoldsDeep(article);
+  return toc;
 }
 
 function caretAtPoint(x, y) {
@@ -2906,8 +3023,11 @@ function listMarkdownSurfaces() {
   if (main) surfaces.push({ host: main, scrollEl: el('reader-scroll'), updateToc: true });
   const side = el('side-preview-body')?.querySelector('[data-md-stage]');
   if (side) surfaces.push({ host: side, scrollEl: el('side-preview-body'), updateToc: false });
-  const popup = el('popup-preview-body')?.querySelector('[data-md-stage]');
-  if (popup) surfaces.push({ host: popup, scrollEl: el('popup-preview-body'), updateToc: false });
+  document.querySelectorAll('.file-float').forEach((win) => {
+    const stage = win.querySelector('[data-float-body] [data-md-stage]');
+    const body = win.querySelector('[data-float-body]');
+    if (stage && body) surfaces.push({ host: stage, scrollEl: body, updateToc: false });
+  });
   return surfaces;
 }
 
@@ -3042,6 +3162,7 @@ function populatePreviewBodyNow(bodyEl, info, codeViewId) {
       ? `<thead><tr>${header.map((c) => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead>`
       : '';
     const tbodyHtml = bodyRows.map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('');
+    const tableMarkdown = formatMarkdownTable(header, allRows.slice(1));
 
     bodyEl.innerHTML = `<div data-csv-stage style="display:flex;flex-direction:column;gap:10px;">
       <div class="media-toolbar">
@@ -3052,7 +3173,7 @@ function populatePreviewBodyNow(bodyEl, info, codeViewId) {
         </div>
       </div>
       <div data-csv-table-pane class="assistant-markdown">
-        <div class="table-card expanded"><div class="table-wrap"><table>${theadHtml}<tbody>${tbodyHtml}</tbody></table></div></div>
+        <div class="table-card expanded"><div class="table-card-header"><span>${escapeHtml(t('csvMeta', { rows: Math.max(0, allRows.length - 1), cols: header.length }))}</span><div class="code-card-actions"><button type="button" class="code-mini-btn" data-action="copy-table" title="${escapeHtml(t('copyTableTip'))}">${escapeHtml(t('copyTableBtn'))}</button></div></div><textarea class="md-copy-source" hidden readonly>${escapeHtml(tableMarkdown)}</textarea><div class="table-wrap"><table>${theadHtml}<tbody>${tbodyHtml}</tbody></table></div></div>
       </div>
       <div data-csv-raw-pane class="hidden">${renderCodeWithLineNumbers(info.content || '', 'plaintext', null, codeViewId)}</div>
     </div>`;
@@ -3065,7 +3186,10 @@ function populatePreviewBodyNow(bodyEl, info, codeViewId) {
     stage.dataset.mdStage = '1';
     stage._mdSource = info.content || '';
     stage._mdBaseDir = info.baseDir || '';
-    stage._mdPrefix = bodyEl.id === 'side-preview-body' ? 'side' : (bodyEl.id === 'popup-preview-body' ? 'pop' : 'doc');
+    const floatHost = bodyEl.closest('.file-float');
+    stage._mdPrefix = bodyEl.id === 'side-preview-body'
+      ? 'side'
+      : (floatHost ? `pop${floatHost.dataset.floatId || '1'}` : 'doc');
     stage._mdExtractThink = false;
     const pendingAnchor = bodyEl._pendingMdAnchor || null;
     delete bodyEl._pendingMdAnchor;
@@ -3107,10 +3231,21 @@ function populatePreviewBodyNow(bodyEl, info, codeViewId) {
   bindMediaStageControls(bodyEl);
 }
 
+function setDocSourcePath(filePath) {
+  const node = el('doc-source-path');
+  if (!node) return;
+  const path = filePath || '';
+  node.textContent = path;
+  node.title = path;
+  node.classList.toggle('hidden', !path);
+}
+
 function renderCustomPreview(doc) {
   state.currentCustomDoc = doc;
   state.currentBaseDir = doc.baseDir || '';
+  setHeadingFoldScope(`doc:${doc.id || ''}`);
   el('doc-title').textContent = doc.title || t('brandTitle');
+  setDocSourcePath(doc.filePath || '');
   const column = el('reader-column');
 
   if (doc.parsed?.mode === 'transcript' && doc.parsed.view) {
@@ -3200,6 +3335,7 @@ function showEmptyDocsStage() {
   updateModeButtons();
   renderSidebarList();
   el('doc-title').textContent = t('tabDocs');
+  setDocSourcePath('');
   el('reader-column').innerHTML = `<div class="empty-state"><strong>${escapeHtml(t('docsEmptyTitle'))}</strong><span>${t(state.filePickerAvailable ? 'docsEmptyHint' : 'docsEmptyHintNoPicker')}</span></div>`;
   renderToc([]);
   connectSSE();
@@ -3248,33 +3384,333 @@ async function fetchFileInfo(rawHref, baseDir) {
   return info;
 }
 
-/* 1. Popup Preview Modal */
-async function openInPopupModal(rawHref, baseDir = '') {
-  const modal = el('file-preview-modal');
-  const body = el('popup-preview-body');
-  if (!modal || !body) return;
+/* 1. Floating file windows (move, resize, pin; several pinned windows at once) */
+let floatZ = 80;
+let fileFloatSeq = 0;
+let mdLinkCallbacks = null;
 
-  const reqId = ++state.popupReqSeq;
-  modal.classList.remove('hidden');
-  state.popupCurrent = { rawHref, baseDir: baseDir || state.currentBaseDir || '' };
-  el('popup-preview-title').textContent = rawHref.split(/[\\/]/).pop() || t('loadingPreview');
-  el('popup-preview-path').textContent = rawHref;
+function fileFloatMarkup() {
+  const handles = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'].map((dir) => (
+    `<div class="popup-resize-handle popup-resize-${dir}" data-float-resize="${dir}" title="${escapeHtml(t('popupResizeTip'))}"></div>`
+  )).join('');
+  return `
+    ${handles}
+    <div class="modal-header" data-float-drag title="${escapeHtml(t('dragWindowTip'))}">
+      <div class="side-preview-titles" style="min-width:0;flex:1;">
+        <strong class="side-preview-title" data-float-title>Preview</strong>
+        <span class="side-preview-path" data-float-path></span>
+      </div>
+      <div class="side-preview-actions">
+        <button type="button" class="open-sidebar-pill" data-float-sidebar data-i18n="openInSidebar">Open in sidebar</button>
+        <div class="prefs-seg-group hidden" data-md-view-toggle="popup" data-float-md-view></div>
+        <button type="button" class="code-mini-btn" data-float-reveal data-i18n="openFolderBtn" data-i18n-title="openFolderTip" title="Reveal file in system file manager">📂 Folder</button>
+        <button type="button" class="code-mini-btn hidden" data-float-wrap data-i18n="wrapBtn">Wrap</button>
+        <button type="button" class="code-mini-btn" data-float-copy data-i18n="copyBtn">Copy</button>
+        <button type="button" class="icon-btn sm float-pin" data-float-pin data-i18n-title="pinWindowTip" title="${escapeHtml(t('pinWindowTip'))}">📌</button>
+        <button type="button" class="icon-btn sm" data-float-close title="Close (Esc)">✕</button>
+      </div>
+    </div>
+    <div class="popup-preview-body" data-float-body></div>
+  `;
+}
+
+function bringFloatToFront(win) {
+  if (!win) return;
+  floatZ += 1;
+  win.style.zIndex = String(floatZ);
+}
+
+function clampFloatWindow(win, left, top, width, height) {
+  const minW = 320;
+  const minH = 200;
+  const maxW = Math.max(minW, window.innerWidth - 16);
+  const maxH = Math.max(minH, window.innerHeight - 16);
+  const w = Math.round(Math.max(minW, Math.min(maxW, width)));
+  const h = Math.round(Math.max(minH, Math.min(maxH, height)));
+  const l = Math.round(Math.max(8, Math.min(left, window.innerWidth - w - 8)));
+  const t = Math.round(Math.max(8, Math.min(top, window.innerHeight - 48)));
+  win.style.width = `${w}px`;
+  win.style.height = `${h}px`;
+  win.style.left = `${l}px`;
+  win.style.top = `${t}px`;
+}
+
+function placeFloatWindow(win, box) {
+  win.style.position = 'fixed';
+  clampFloatWindow(win, box.left, box.top, box.width, box.height);
+  bringFloatToFront(win);
+}
+
+function defaultFileFloatBox() {
+  let width = Math.min(960, window.innerWidth - 48);
+  let height = Math.min(window.innerHeight * 0.84, 860);
+  try {
+    const saved = JSON.parse(localStorage.getItem(FILE_PREVIEW_SIZE_KEY) || 'null');
+    if (saved && Number(saved.w) > 0 && Number(saved.h) > 0) {
+      width = Number(saved.w);
+      height = Number(saved.h);
+    }
+  } catch {}
+  const openCount = document.querySelectorAll('.file-float').length;
+  return {
+    width,
+    height,
+    left: Math.max(16, (window.innerWidth - width) / 2 + openCount * 28),
+    top: Math.max(16, (window.innerHeight - height) / 2 + openCount * 28),
+  };
+}
+
+function paintFloatPin(win) {
+  const btn = win?.querySelector('[data-float-pin]');
+  if (!btn) return;
+  const pinned = win.dataset.pinned === '1';
+  btn.classList.toggle('is-pinned', pinned);
+  btn.title = t(pinned ? 'unpinWindowTip' : 'pinWindowTip');
+  btn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+}
+
+function unpinnedFileFloat() {
+  return document.querySelector('#float-layer .file-float:not([data-pinned="1"])');
+}
+
+function createFileFloat() {
+  const layer = el('float-layer');
+  if (!layer) return null;
+  const win = document.createElement('div');
+  fileFloatSeq += 1;
+  win.className = 'float-window file-float file-preview-panel modal-panel';
+  win.dataset.floatId = String(fileFloatSeq);
+  win.dataset.pinned = '0';
+  win.innerHTML = fileFloatMarkup();
+  placeFloatWindow(win, defaultFileFloatBox());
+  layer.appendChild(win);
+  applyStaticI18n(win);
+  paintFloatPin(win);
+  const body = win.querySelector('[data-float-body]');
+  if (mdLinkCallbacks) attachCodeCardInteractions(body, mdLinkCallbacks);
+  syncMarkdownViewControls();
+  return win;
+}
+
+function ensureFileFloat() {
+  const existing = unpinnedFileFloat();
+  if (existing) {
+    bringFloatToFront(existing);
+    return existing;
+  }
+  return createFileFloat();
+}
+
+async function loadFileIntoWindow(win, rawHref, baseDir = '') {
+  if (!win) return;
+  const body = win.querySelector('[data-float-body]');
+  if (!body) return;
+  const reqId = (Number(win.dataset.reqId) || 0) + 1;
+  win.dataset.reqId = String(reqId);
+  const titleEl = win.querySelector('[data-float-title]');
+  const pathEl = win.querySelector('[data-float-path]');
+  if (titleEl) titleEl.textContent = String(rawHref || '').split(/[\\/]/).pop() || t('loadingPreview');
+  if (pathEl) pathEl.textContent = rawHref || '';
   body.innerHTML = `<div style="color:var(--text-faint);font-size:0.82rem;">${escapeHtml(t('loadingPreview'))}</div>`;
-
   try {
     const info = await fetchFileInfo(rawHref, baseDir);
-    if (reqId !== state.popupReqSeq) return;
-    state.popupCurrent = { ...info, rawHref };
-    el('popup-preview-title').textContent = info.filename;
-    el('popup-preview-path').textContent = info.path + (info.hash ? `#${info.hash}` : '');
+    if (win.dataset.reqId !== String(reqId)) return;
+    win._info = { ...info, rawHref };
+    state.popupCurrent = win._info;
+    if (titleEl) titleEl.textContent = info.filename;
+    if (pathEl) pathEl.textContent = info.path + (info.hash ? `#${info.hash}` : '');
     const isBinaryViewer = ['pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio', 'image'].includes(info.kind);
-    el('popup-wrap-btn')?.classList.toggle('hidden', info.kind !== 'code');
-    el('popup-copy-btn')?.classList.toggle('hidden', isBinaryViewer);
-    populatePreviewBody(body, info, 'popup-code-view');
+    win.querySelector('[data-float-wrap]')?.classList.toggle('hidden', info.kind !== 'code');
+    win.querySelector('[data-float-copy]')?.classList.toggle('hidden', isBinaryViewer);
+    populatePreviewBody(body, info, `float-code-${win.dataset.floatId}`);
+    syncMarkdownViewControls();
   } catch (err) {
-    if (reqId !== state.popupReqSeq) return;
+    if (win.dataset.reqId !== String(reqId)) return;
     body.innerHTML = `<div class="notice-banner error">${escapeHtml(err.message)}</div>`;
   }
+}
+
+async function openInPopupModal(rawHref, baseDir = '') {
+  const win = ensureFileFloat();
+  if (!win) return;
+  await loadFileIntoWindow(win, rawHref, baseDir);
+}
+
+function frontFileFloat() {
+  const wins = [...document.querySelectorAll('#float-layer .file-float')];
+  wins.sort((a, b) => Number(b.style.zIndex || 0) - Number(a.style.zIndex || 0));
+  return wins[0] || null;
+}
+
+function dismissUnpinnedFloats() {
+  document.querySelectorAll('#float-layer .file-float').forEach((win) => {
+    if (win.dataset.pinned !== '1') win.remove();
+  });
+  const drawer = el('cli-tools-drawer');
+  if (drawer && drawer.dataset.pinned !== '1' && !drawer.classList.contains('hidden')) {
+    state.activeCliToolTab = null;
+    renderCliToolsDrawer();
+  }
+  syncMarkdownViewControls();
+}
+
+function placeToolsWindow(drawer) {
+  if (!drawer) return;
+  const layer = el('float-layer');
+  if (layer && drawer.parentElement !== layer) layer.appendChild(drawer);
+  if (drawer.dataset.userPlaced === '1' || drawer.dataset.autoPlaced === '1') {
+    bringFloatToFront(drawer);
+    return;
+  }
+  const btn = el('tools-btn');
+  const rect = btn?.getBoundingClientRect();
+  const measured = drawer.getBoundingClientRect();
+  const width = measured.width || 440;
+  const height = measured.height || 380;
+  const left = rect ? Math.max(8, rect.right - width) : 80;
+  const top = rect ? Math.min(rect.bottom + 6, window.innerHeight - 80) : 64;
+  placeFloatWindow(drawer, { left, top, width, height });
+  drawer.dataset.autoPlaced = '1';
+}
+
+function initFloatWindows() {
+  let drag = null;
+
+  document.addEventListener('mousedown', (e) => {
+    const win = e.target.closest('.float-window');
+    if (win && !win.classList.contains('hidden')) bringFloatToFront(win);
+    const resize = e.target.closest('[data-float-resize]');
+    const move = !resize && e.target.closest('[data-float-drag]');
+    const interactive = e.target.closest('button, a, input, textarea, select, summary');
+    if ((resize || (move && !interactive)) && win && e.button === 0) {
+      e.preventDefault();
+      const rect = win.getBoundingClientRect();
+      drag = {
+        kind: resize ? 'resize' : 'move',
+        dir: resize?.dataset.floatResize || '',
+        win,
+        startX: e.clientX,
+        startY: e.clientY,
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        moved: false,
+      };
+      document.body.style.userSelect = 'none';
+      return;
+    }
+    if (e.target.closest('.float-window, #tools-btn, #tools-menu, #paste-modal, #image-modal, #mermaid-modal, #auth-lock-overlay')) return;
+    dismissUnpinnedFloats();
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+    drag.moved = true;
+    drag.win.classList.add(drag.kind === 'move' ? 'is-dragging' : 'popup-resizing');
+    if (drag.kind === 'move') {
+      clampFloatWindow(drag.win, drag.left + dx, drag.top + dy, drag.width, drag.height);
+      return;
+    }
+    let left = drag.left;
+    let top = drag.top;
+    let width = drag.width;
+    let height = drag.height;
+    if (drag.dir.includes('e')) width = drag.width + dx;
+    if (drag.dir.includes('w')) {
+      width = drag.width - dx;
+      left = drag.left + dx;
+    }
+    if (drag.dir.includes('s')) height = drag.height + dy;
+    if (drag.dir.includes('n')) {
+      height = drag.height - dy;
+      top = drag.top + dy;
+    }
+    clampFloatWindow(drag.win, left, top, width, height);
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (!drag) return;
+    const info = drag;
+    drag = null;
+    info.win.classList.remove('is-dragging', 'popup-resizing');
+    document.body.style.userSelect = '';
+    if (!info.moved) return;
+    info.win.dataset.userPlaced = '1';
+    const rect = info.win.getBoundingClientRect();
+    try {
+      const size = { w: Math.round(rect.width), h: Math.round(rect.height) };
+      if (info.win.id === 'cli-tools-drawer') {
+        localStorage.setItem(BTW_POPUP_SIZE_KEY, JSON.stringify(size));
+        info.win.dataset.btwSized = '1';
+      } else if (info.win.classList.contains('file-float')) {
+        localStorage.setItem(FILE_PREVIEW_SIZE_KEY, JSON.stringify(size));
+      }
+    } catch {}
+  });
+
+  document.addEventListener('click', async (e) => {
+    const pin = e.target.closest('[data-float-pin]');
+    if (pin) {
+      const host = pin.closest('.float-window');
+      if (!host) return;
+      e.preventDefault();
+      e.stopPropagation();
+      host.dataset.pinned = host.dataset.pinned === '1' ? '0' : '1';
+      paintFloatPin(host);
+      return;
+    }
+    const win = e.target.closest('.file-float');
+    if (!win) return;
+    if (e.target.closest('[data-float-close]')) {
+      win.remove();
+      syncMarkdownViewControls();
+      return;
+    }
+    if (e.target.closest('[data-float-sidebar]')) {
+      const info = win._info;
+      if (!info) return;
+      const href = (info.path || info.rawHref || '') + (info.hash ? `#${info.hash}` : '');
+      openInSidePreview(href, info.baseDir);
+      return;
+    }
+    if (e.target.closest('[data-float-reveal]')) {
+      const info = win._info;
+      const targetPath = info?.path || info?.rawHref || win.querySelector('[data-float-path]')?.textContent || '';
+      revealInFolder(targetPath, info?.baseDir || state.currentBaseDir, e.target.closest('[data-float-reveal]'));
+      return;
+    }
+    const wrapBtn = e.target.closest('[data-float-wrap]');
+    if (wrapBtn) {
+      const view = win.querySelector('.side-code-view');
+      if (!view) return;
+      const wrapped = view.classList.toggle('wrapped');
+      wrapBtn.textContent = wrapped ? t('unwrapBtn') : t('wrapBtn');
+      return;
+    }
+    const copyBtn = e.target.closest('[data-float-copy]');
+    if (!copyBtn) return;
+    const text = win._info?.content || win._info?.path || '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = t('copiedBtn');
+      setTimeout(() => { copyBtn.textContent = t('copyBtn'); }, 1300);
+    } catch {}
+  });
+
+  document.addEventListener('dblclick', (e) => {
+    if (!e.target.closest('[data-float-resize="se"]')) return;
+    const win = e.target.closest('.file-float');
+    if (!win) return;
+    e.preventDefault();
+    try { localStorage.removeItem(FILE_PREVIEW_SIZE_KEY); } catch {}
+    delete win.dataset.userPlaced;
+    placeFloatWindow(win, defaultFileFloatBox());
+  });
 }
 
 /* 2. Right Split Side Preview Pane */
@@ -3797,7 +4233,7 @@ function clearBtwPopupSize(drawer) {
 }
 
 function applyBtwPopupSize(drawer) {
-  if (!drawer || btwPopupDrag) return;
+  if (!drawer || btwPopupDrag || drawer.dataset.userPlaced === '1') return;
   if (drawer.dataset.cliTool !== 'btw') {
     clearBtwPopupSize(drawer);
     return;
@@ -3885,7 +4321,19 @@ function initBtwPopupResizer() {
   });
 }
 
+function btwDrawerContentKey() {
+  const cli = state.currentViewData?.cliInsights || {};
+  const cmds = (cli.btwCommands || []).map((c) => [
+    c.timestamp || 0, c.question || '', c.status || '', c.toolCalls ?? '', c.durationText || '',
+  ]);
+  const notes = (cli.btwNotes || []).map((n) => [
+    n.id || '', n.question || '', n.answer || '', n.createdAt || 0, n.toolCount ?? '',
+  ]);
+  return `${getLang()}\0${state.activeConvId || ''}\0${JSON.stringify({ cmds, notes })}`;
+}
+
 function renderCliToolsDrawer() {
+  setBtwOpenScope(state.activeConvId || '');
   const drawer = el('cli-tools-drawer');
   renderToolsMenu();
   if (!drawer) return;
@@ -3893,13 +4341,30 @@ function renderCliToolsDrawer() {
   const viewMatches = !viewConvId || viewConvId === state.activeConvId;
   if (state.mode !== 'sessions' || !state.activeCliToolTab || !state.currentViewData?.view || !viewMatches) {
     drawer.classList.add('hidden');
-    if (!btwPopupDrag) clearBtwPopupSize(drawer);
+    state.btwDrawerKey = '';
+    if (drawer.dataset.userPlaced !== '1') delete drawer.dataset.autoPlaced;
+    if (!btwPopupDrag && drawer.dataset.userPlaced !== '1') clearBtwPopupSize(drawer);
     return;
   }
 
   drawer.classList.remove('hidden');
   const tab = state.activeCliToolTab;
+  const scope = state.activeConvId || '';
+  const sameSurface = drawer.dataset.cliTool === tab && drawer.dataset.cliScope === scope;
+  const bodyEl = drawer.querySelector('.cli-tools-popup-body');
+  const keepScroll = sameSurface && bodyEl ? bodyEl.scrollTop : 0;
+  const manualQ = sameSurface ? drawer.querySelector('[data-btw-q-input]')?.value : undefined;
+  const manualA = sameSurface ? drawer.querySelector('[data-btw-a-input]')?.value : undefined;
+  const manualOpen = sameSurface && Boolean(drawer.querySelector('[data-btw-manual-details]')?.open);
+  if (tab === 'btw') {
+    const key = btwDrawerContentKey();
+    if (sameSurface && key === state.btwDrawerKey) return;
+    state.btwDrawerKey = key;
+  } else {
+    state.btwDrawerKey = '';
+  }
   drawer.dataset.cliTool = tab;
+  drawer.dataset.cliScope = scope;
   const bodyHtml = renderCliInsightsHtml(
     tab,
     state.currentViewData.view,
@@ -3907,20 +4372,19 @@ function renderCliToolsDrawer() {
     state.currentViewData.artifacts,
     state.currentBaseDir
   );
-  const resizeHtml = tab === 'btw' ? `
-    <div class="btw-resize-handle btw-resize-w" data-btw-resize="w" title="${escapeHtml(t('btwResizeTip'))}"></div>
-    <div class="btw-resize-handle btw-resize-s" data-btw-resize="s" title="${escapeHtml(t('btwResizeTip'))}"></div>
-    <div class="btw-resize-handle btw-resize-sw" data-btw-resize="sw" title="${escapeHtml(t('btwResizeTip'))}"></div>
-  ` : '';
+  const resizeHtml = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'].map((dir) => (
+    `<div class="popup-resize-handle popup-resize-${dir}" data-float-resize="${dir}" title="${escapeHtml(t('popupResizeTip'))}"></div>`
+  )).join('');
 
   drawer.innerHTML = `
     <div class="cli-tools-drawer-inner">
-      <div class="cli-tools-popup-head">
+      <div class="cli-tools-popup-head" data-float-drag title="${escapeHtml(t('dragWindowTip'))}">
         <div class="cli-insights-tabs">
           <button type="button" class="cli-tab-btn ${tab === 'btw' ? 'active' : ''}" data-drawer-cli-tab="btw">/btw</button>
           <button type="button" class="cli-tab-btn ${tab === 'context' ? 'active' : ''}" data-drawer-cli-tab="context">/context</button>
           <button type="button" class="cli-tab-btn ${tab === 'usage' ? 'active' : ''}" data-drawer-cli-tab="usage">/usage</button>
         </div>
+        <button type="button" class="icon-btn sm float-pin${drawer.dataset.pinned === '1' ? ' is-pinned' : ''}" data-float-pin title="${escapeHtml(t(drawer.dataset.pinned === '1' ? 'unpinWindowTip' : 'pinWindowTip'))}">📌</button>
         <button type="button" class="icon-btn sm" data-close-cli-drawer title="Close tools panel (Esc)">✕</button>
       </div>
       <div class="cli-tools-popup-body">${bodyHtml}</div>
@@ -3928,7 +4392,16 @@ function renderCliToolsDrawer() {
     ${resizeHtml}
   `;
   applyBtwPopupSize(drawer);
+  placeToolsWindow(drawer);
   enhanceMarkdownDom(drawer, resolvedTheme());
+  const nextBody = drawer.querySelector('.cli-tools-popup-body');
+  if (nextBody) nextBody.scrollTop = keepScroll;
+  const nextQ = drawer.querySelector('[data-btw-q-input]');
+  const nextA = drawer.querySelector('[data-btw-a-input]');
+  const nextManual = drawer.querySelector('[data-btw-manual-details]');
+  if (nextQ && manualQ != null) nextQ.value = manualQ;
+  if (nextA && manualA != null) nextA.value = manualA;
+  if (nextManual && manualOpen) nextManual.open = true;
 }
 
 function updateModeButtons() {
@@ -4367,7 +4840,6 @@ async function bootstrap() {
   const mdCallbacks = {
     onOpenLocalLink: (rawHref, baseDir, previewMode = 'popup') => {
       if (previewMode === 'sidebar') {
-        el('file-preview-modal')?.classList.add('hidden');
         openInSidePreview(rawHref, baseDir);
       } else {
         openInPopupModal(rawHref, baseDir);
@@ -4375,22 +4847,21 @@ async function bootstrap() {
     },
     onOpenConversation: (convId) => {
       if (convId) {
-        el('file-preview-modal')?.classList.add('hidden');
         openConversation(convId);
       }
     },
     onZoomImage: openZoomImage,
     onFullscreenMermaid: openFullscreenMermaid,
   };
+  mdLinkCallbacks = mdCallbacks;
   attachCodeCardInteractions(el('reader-column'), mdCallbacks);
   attachCodeCardInteractions(el('side-preview-body'), mdCallbacks);
-  attachCodeCardInteractions(el('popup-preview-body'), mdCallbacks);
   attachCodeCardInteractions(el('cli-tools-drawer'), mdCallbacks);
   initSidePaneResizer();
   initTocResizer();
   initBtwPopupResizer();
   syncTocResizer();
-  initFilePreviewResizer();
+  initFloatWindows();
   initMermaidModalResizer();
 
   // Password Lock Overlay listeners
@@ -4495,6 +4966,7 @@ async function bootstrap() {
       ++state.navSeq;
       syncUrlState({});
       el('doc-title').textContent = t('selectSession');
+      setDocSourcePath('');
       el('reader-column').innerHTML = `<div class="empty-state"><strong>${escapeHtml(t('readyTitle'))}</strong><span>${t('readyHint')}</span></div>`;
       renderToc([]);
       connectSSE();
@@ -4754,6 +5226,7 @@ async function bootstrap() {
           state.currentCustomDoc = null;
           syncUrlState({ mode: 'docs' });
           el('doc-title').textContent = t('tabDocs');
+          setDocSourcePath('');
           el('reader-column').innerHTML = `<div class="empty-state"><strong>${escapeHtml(t('docRemovedTitle'))}</strong><span>${escapeHtml(t('docRemovedHint'))}</span></div>`;
           renderToc([]);
           connectSSE();
@@ -4828,44 +5301,33 @@ async function bootstrap() {
     }
   });
 
+  document.addEventListener('click', (e) => {
+    const allBtn = e.target.closest('[data-fold-all]');
+    if (allBtn) {
+      e.preventDefault();
+      setAllHeadingFolds(allBtn.dataset.foldAll === 'collapse');
+      return;
+    }
+    const foldBtn = e.target.closest('[data-fold-heading]');
+    if (!foldBtn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const id = foldBtn.dataset.foldHeading || '';
+    if (!id) return;
+    toggleHeadingFolded(id);
+    renderToc(latestTocItems);
+  });
+
   el('toc-list')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-fold-heading]')) return;
     const link = e.target.closest('[data-target-id]');
     if (!link) return;
-    document.getElementById(link.dataset.targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const targetId = link.dataset.targetId || '';
+    revealFoldedHeading(targetId);
+    document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
   // Popup File Preview Modal controls
-  el('popup-close-btn')?.addEventListener('click', () => el('file-preview-modal')?.classList.add('hidden'));
-  el('file-preview-modal')?.addEventListener('click', (e) => {
-    if (e.target === el('file-preview-modal')) el('file-preview-modal')?.classList.add('hidden');
-  });
-  el('popup-to-sidebar-btn')?.addEventListener('click', () => {
-    if (state.popupCurrent) {
-      const href = (state.popupCurrent.path || state.popupCurrent.rawHref || '') + (state.popupCurrent.hash ? `#${state.popupCurrent.hash}` : '');
-      el('file-preview-modal')?.classList.add('hidden');
-      openInSidePreview(href, state.popupCurrent.baseDir);
-    }
-  });
-  el('popup-reveal-btn')?.addEventListener('click', (e) => {
-    const targetPath = state.popupCurrent?.path || state.popupCurrent?.rawHref || el('popup-preview-path')?.textContent || '';
-    revealInFolder(targetPath, state.popupCurrent?.baseDir || state.currentBaseDir, e.currentTarget);
-  });
-  el('popup-wrap-btn')?.addEventListener('click', (e) => {
-    const view = el('popup-code-view');
-    if (!view) return;
-    const wrapped = view.classList.toggle('wrapped');
-    e.target.textContent = wrapped ? t('unwrapBtn') : t('wrapBtn');
-  });
-  el('popup-copy-btn')?.addEventListener('click', async (e) => {
-    const text = state.popupCurrent?.content || state.popupCurrent?.path || '';
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      e.target.textContent = t('copiedBtn');
-      setTimeout(() => { e.target.textContent = t('copyBtn'); }, 1300);
-    } catch {}
-  });
-
   // Side Preview Pane controls (including fixed 📂 目录 / Folder button)
   el('side-close-btn')?.addEventListener('click', closeSidePreview);
   el('side-back-btn')?.addEventListener('click', () => {
@@ -4944,6 +5406,12 @@ async function bootstrap() {
     renderCliToolsDrawer();
   });
 
+  el('cli-tools-drawer')?.addEventListener('toggle', (e) => {
+    const card = e.target?.dataset?.btwCard ? e.target : null;
+    if (!card) return;
+    noteBtwCardOpen(card.dataset.btwCard, card.open);
+  }, true);
+
   el('cli-tools-drawer')?.addEventListener('click', async (e) => {
     const tabBtn = e.target.closest('[data-drawer-cli-tab]');
     if (tabBtn) {
@@ -4952,6 +5420,8 @@ async function bootstrap() {
       return;
     }
     if (e.target.closest('[data-close-cli-drawer]')) {
+      const drawer = el('cli-tools-drawer');
+      if (drawer) drawer.dataset.pinned = '0';
       state.activeCliToolTab = null;
       renderCliToolsDrawer();
       return;
@@ -5242,7 +5712,7 @@ async function bootstrap() {
   });
   el('paste-close-btn')?.addEventListener('click', () => el('paste-modal')?.classList.add('hidden'));
   el('paste-submit-btn')?.addEventListener('click', async () => {
-    const pathOrBase = (el('paste-filepath-input')?.value || '').trim().replace(/^["']|["']$/g, '');
+    const pathOrBase = (el('paste-filepath-input')?.value || '').trim();
     const content = el('paste-textarea')?.value || '';
     const title = el('paste-title-input')?.value.trim() || '';
     const mode = el('paste-mode-select')?.value || 'auto';
@@ -5250,7 +5720,10 @@ async function bootstrap() {
     if (!pathOrBase && !content.trim()) return;
     el('paste-modal')?.classList.add('hidden');
 
-    if (!content.trim() && pathOrBase) {
+    const pathToken = pathOrBase.replace(/^@/, '').trim().replace(/^["']|["']$/g, '');
+    const pathLeaf = pathToken.split(/[\\/]/).pop() || '';
+    const pathIsFile = /^(?:[a-zA-Z]:[\\/]|file:\/\/|\/)/.test(pathToken) && /\.[A-Za-z0-9]{1,8}$/.test(pathLeaf);
+    if (pathOrBase && (!content.trim() || pathIsFile)) {
       await submitCustomPreview({ filePath: pathOrBase, title, mode });
     } else {
       await submitCustomPreview({
@@ -5289,12 +5762,17 @@ async function bootstrap() {
     e.preventDefault();
 
     const uriList = (e.dataTransfer?.getData('text/uri-list') || '').split(/\r?\n/).find((l) => l && !l.startsWith('#'));
-    if (uriList && uriList.startsWith('file://')) {
-      await submitCustomPreview({ filePath: uriList, mode: 'auto' });
+    const plainDrop = (e.dataTransfer?.getData('text/plain') || '').trim();
+    const file = e.dataTransfer?.files?.[0];
+    const nativePath = file?.path || '';
+    const droppedPath = (uriList && uriList.startsWith('file://') && uriList)
+      || (/^(?:@|file:\/\/|[a-zA-Z]:[\\/]|\/)/.test(nativePath) ? nativePath : '')
+      || (/^(?:@|file:\/\/|[a-zA-Z]:[\\/]|["'][a-zA-Z]:)/.test(plainDrop) && !plainDrop.includes('\n') ? plainDrop : '');
+    if (droppedPath) {
+      await submitCustomPreview({ filePath: droppedPath, title: file?.name || '', mode: 'auto' });
       return;
     }
 
-    const file = e.dataTransfer?.files?.[0];
     if (!file) return;
     const lowerName = (file.name || '').toLowerCase();
     const isBinaryExt = /\.(pdf|docx|doc|xlsx|xls|ods|pptx|ppt|mp4|webm|mov|m4v|ogv|mkv|avi|mp3|wav|flac|ogg|oga|m4a|aac|opus|png|jpg|jpeg|gif|webp|bmp|ico|avif)$/i.test(lowerName);
@@ -5310,6 +5788,16 @@ async function bootstrap() {
       content: text,
       mode: 'auto',
     });
+  });
+
+  document.addEventListener('paste', async (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+    const text = (e.clipboardData?.getData('text/plain') || '').trim();
+    if (!text || /[\r\n]/.test(text) || text.length > 520) return;
+    if (!/^(?:@|file:\/\/|[a-zA-Z]:[\\/]|["'][a-zA-Z]:)/.test(text)) return;
+    e.preventDefault();
+    await submitCustomPreview({ filePath: text, mode: 'auto' });
   });
 
   // Keyboard shortcuts
@@ -5348,8 +5836,20 @@ async function bootstrap() {
         el('image-modal')?.classList.add('hidden');
         return;
       }
-      if (!el('file-preview-modal')?.classList.contains('hidden')) {
-        el('file-preview-modal')?.classList.add('hidden');
+      const openFloat = frontFileFloat();
+      if (openFloat && openFloat.dataset.pinned !== '1') {
+        openFloat.remove();
+        syncMarkdownViewControls();
+        return;
+      }
+      if (unpinnedFileFloat()) {
+        unpinnedFileFloat().remove();
+        syncMarkdownViewControls();
+        return;
+      }
+      if (state.activeCliToolTab && el('cli-tools-drawer')?.dataset.pinned !== '1') {
+        state.activeCliToolTab = null;
+        renderCliToolsDrawer();
         return;
       }
       if (!el('paste-modal')?.classList.contains('hidden')) {

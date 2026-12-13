@@ -1,5 +1,5 @@
 import { getLang, t } from './i18n.js';
-import { escapeHtml, isPreviewableFilePath, outlineLeadLabel, renderMarkdownHtml, enhanceMarkdownDom } from './markdown.js';
+import { escapeHtml, isPreviewableFilePath, outlineLeadLabel, renderMarkdownHtml, enhanceMarkdownDom, installHeadingFoldsDeep } from './markdown.js';
 import { APPLE_SPINNER_SVG } from './doc-viewers.js';
 
 const CHEVRON_SVG = `<svg class="chevron-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>`;
@@ -259,7 +259,7 @@ export function appendLeadOutlineItem(items, root, { anchorId, level = 2, seenId
   }
   const id = assignOutlineAnchor(root, anchorId, seenIds);
   const fullTitle = raw.length > 180 ? `${raw.slice(0, 180).replace(/\s+\S*$/, '') || raw.slice(0, 180)}…` : raw;
-  items.push({ id, label, fullTitle, level, isTurn: false });
+  items.push({ id, label, fullTitle, level, depth: level, isTurn: false });
   return true;
 }
 
@@ -1276,6 +1276,51 @@ function turnSignature(turn) {
   return `${turn.items.length}:${turn.interrupted ? 'int' : ''}:${turn.stats.thinkingCount}:${turn.stats.toolCount}:${turn.stats.errorCount}:${lastTextLen}:${lastItem?.status || ''}:${stepsSig}:${decisionsSig}:${JSON.stringify(lastItem?.tools?.map((t) => `${t.status}:${t.durationMs}`) || [])}`;
 }
 
+const btwCardOpen = new Map();
+let btwOpenScope = '';
+
+/** Drop remembered folds when the open conversation changes. */
+export function setBtwOpenScope(scope) {
+  const next = String(scope || '');
+  if (next === btwOpenScope) return;
+  btwOpenScope = next;
+  btwCardOpen.clear();
+}
+
+export function noteBtwCardOpen(key, open) {
+  if (!key) return;
+  btwCardOpen.set(String(key), Boolean(open));
+}
+
+export function pickLatestBtwKey(items) {
+  let key = '';
+  let time = -1;
+  for (const item of items || []) {
+    const stamp = Number(item?.time) || 0;
+    if (stamp >= time) {
+      time = stamp;
+      key = String(item?.key || '');
+    }
+  }
+  return key;
+}
+
+function btwCardIsOpen(key, latestKey) {
+  if (btwCardOpen.has(key)) return btwCardOpen.get(key);
+  return key === latestKey;
+}
+
+function btwDetailsCard({ key, latestKey, summaryHtml, bodyHtml }) {
+  const open = btwCardIsOpen(key, latestKey) ? ' open' : '';
+  return `<details class="btw-item-card" data-btw-card="${escapeHtml(key)}"${open}>
+    <summary class="btw-item-summary" title="${escapeHtml(t('btwFoldTip'))}">
+      <span class="btw-fold-mark" aria-hidden="true"></span>
+      ${summaryHtml}
+    </summary>
+    <div class="btw-item-body">${bodyHtml}</div>
+  </details>`;
+}
+
 export function renderCliInsightsHtml(tab, view, cliInsights, artifacts, baseDir) {
   const s = view?.summary || {};
   const ctx = s.contextWindow || {};
@@ -1393,7 +1438,8 @@ export function renderCliInsightsHtml(tab, view, cliInsights, artifacts, baseDir
   const cmds = (cliInsights?.btwCommands || []).filter((c) => c.isQuery);
   const notes = cliInsights?.btwNotes || [];
 
-  const cmdItemsHtml = cmds.map((c) => {
+  const cards = [];
+  for (const c of cmds) {
     const tStr = c.timestamp ? new Date(c.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
     const matchedNote = notes.find((n) => n.question === c.question);
     const metaBadges = [];
@@ -1402,41 +1448,48 @@ export function renderCliInsightsHtml(tab, view, cliInsights, artifacts, baseDir
     if (tCount != null) metaBadges.push(`<span style="font-size:0.7rem;color:var(--text-faint);">${tCount} tools</span>`);
     if (c.durationText) metaBadges.push(`<span style="font-size:0.7rem;color:var(--text-faint);">${escapeHtml(c.durationText)}</span>`);
     if (tStr) metaBadges.push(`<span style="font-size:0.7rem;color:var(--text-faint);">${escapeHtml(tStr)}</span>`);
+    const key = `cmd:${c.timestamp || 0}:${c.question}`;
+    const actions = `
+      <button type="button" class="code-mini-btn" data-action="save-btw-turn" data-btw-question="${escapeHtml(c.question)}" data-btw-note-id="${escapeHtml(matchedNote?.id || '')}" title="${escapeHtml(t('saveBtwTip'))}">${escapeHtml(t('saveTurnBtn'))}</button>
+      ${!matchedNote ? `<button type="button" class="code-mini-btn" data-action="prefill-btw-question" data-question="${escapeHtml(c.question)}">${escapeHtml(t('btwAttachBtn'))}</button>` : `<button type="button" class="code-mini-btn" data-action="delete-btw-note" data-note-id="${escapeHtml(matchedNote.id)}">✕</button>`}`;
+    cards.push({
+      key,
+      time: Number(c.timestamp) || 0,
+      summaryHtml: `<span class="tool-name-pill" style="color:var(--accent);border-color:var(--accent-border);background:var(--accent-soft);">/btw</span>
+        <span class="btw-question">${escapeHtml(c.question)}</span>
+        <span class="btw-item-meta">${metaBadges.join('')}</span>`,
+      bodyHtml: `<div class="btw-item-actions">${actions}</div>
+        ${matchedNote
+          ? `<div class="assistant-markdown">${renderMarkdownHtml(matchedNote.answer, { baseDir })}</div>`
+          : `<div style="font-size:0.74rem;color:var(--text-faint);">${t('btwAutoHint')}</div>`}`,
+    });
+  }
 
-    return `<div class="btw-item-card">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
-        <div style="display:flex;align-items:baseline;gap:6px;flex:1;min-width:200px;">
-          <span class="tool-name-pill" style="color:var(--accent);border-color:var(--accent-border);background:var(--accent-soft);">/btw</span>
-          <span style="font-size:0.86rem;font-weight:600;color:var(--text-main);line-height:1.45;">${escapeHtml(c.question)}</span>
+  for (const n of notes.filter((note) => !cmds.some((c) => c.question === note.question))) {
+    const key = `note:${n.id || n.question || ''}`;
+    cards.push({
+      key,
+      time: Number(n.createdAt) || 0,
+      summaryHtml: `<span class="tool-name-pill" style="color:var(--accent);border-color:var(--accent-border);background:var(--accent-soft);">/btw</span>
+        <span class="btw-question">${escapeHtml(n.question || 'Saved Side Answer')}</span>`,
+      bodyHtml: `<div class="btw-item-actions">
+          <button type="button" class="code-mini-btn" data-action="save-btw-turn" data-btw-question="${escapeHtml(n.question || '')}" data-btw-note-id="${escapeHtml(n.id)}" title="${escapeHtml(t('saveBtwTip'))}">${escapeHtml(t('saveTurnBtn'))}</button>
+          <button type="button" class="code-mini-btn" data-action="delete-btw-note" data-note-id="${escapeHtml(n.id)}">✕</button>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-          ${metaBadges.join('')}
-          <button type="button" class="code-mini-btn" data-action="save-btw-turn" data-btw-question="${escapeHtml(c.question)}" data-btw-note-id="${escapeHtml(matchedNote?.id || '')}" title="${escapeHtml(t('saveBtwTip'))}">${escapeHtml(t('saveTurnBtn'))}</button>
-          ${!matchedNote ? `<button type="button" class="code-mini-btn" data-action="prefill-btw-question" data-question="${escapeHtml(c.question)}">${escapeHtml(t('btwAttachBtn'))}</button>` : `<button type="button" class="code-mini-btn" data-action="delete-btw-note" data-note-id="${escapeHtml(matchedNote.id)}">✕</button>`}
-        </div>
-      </div>
-      ${matchedNote
-        ? `<div class="assistant-markdown" style="font-size:0.88rem;padding-top:8px;border-top:1px solid var(--border);">${renderMarkdownHtml(matchedNote.answer, { baseDir })}</div>`
-        : `<div style="font-size:0.74rem;color:var(--text-faint);">${t('btwAutoHint')}</div>`}
-    </div>`;
-  }).join('');
+        <div class="assistant-markdown">${renderMarkdownHtml(n.answer, { baseDir })}</div>`,
+    });
+  }
 
-  const standaloneNotesHtml = notes
-    .filter((n) => !cmds.some((c) => c.question === n.question))
-    .map((n) => `<div class="btw-item-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <div style="display:flex;align-items:baseline;gap:6px;">
-          <span class="tool-name-pill" style="color:var(--accent);border-color:var(--accent-border);background:var(--accent-soft);">/btw</span>
-          <strong style="font-size:0.85rem;">${escapeHtml(n.question || 'Saved Side Answer')}</strong>
-        </div>
-        <button type="button" class="code-mini-btn" data-action="save-btw-turn" data-btw-question="${escapeHtml(n.question || '')}" data-btw-note-id="${escapeHtml(n.id)}" title="${escapeHtml(t('saveBtwTip'))}">${escapeHtml(t('saveTurnBtn'))}</button>
-        <button type="button" class="code-mini-btn" data-action="delete-btw-note" data-note-id="${escapeHtml(n.id)}">✕</button>
-      </div>
-      <div class="assistant-markdown" style="font-size:0.88rem;padding-top:8px;border-top:1px solid var(--border);">${renderMarkdownHtml(n.answer, { baseDir })}</div>
-    </div>`).join('');
+  const latestKey = pickLatestBtwKey(cards);
+  const cardsHtml = cards.map((card) => btwDetailsCard({
+    key: card.key,
+    latestKey,
+    summaryHtml: card.summaryHtml,
+    bodyHtml: card.bodyHtml,
+  })).join('');
 
   return `
-    ${cmdItemsHtml || standaloneNotesHtml ? (cmdItemsHtml + standaloneNotesHtml) : `<div style="font-size:0.8rem;color:var(--text-muted);">${t('btwEmpty')}</div>`}
+    ${cardsHtml || `<div style="font-size:0.8rem;color:var(--text-muted);">${t('btwEmpty')}</div>`}
     <details data-btw-manual-details style="margin-top:2px;">
       <summary style="cursor:pointer;font-size:0.76rem;color:var(--accent);font-weight:600;user-select:none;">${t('btwManualSummary')}</summary>
       <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
@@ -1763,6 +1816,7 @@ export class TranscriptRenderer {
       parentSession: this.lastParentSession,
       cliInsights: this.lastCliInsights,
       artifacts: this.lastArtifacts,
+      documentOutline: this.documentOutline,
     });
   }
 
@@ -1774,7 +1828,8 @@ export class TranscriptRenderer {
     }
   }
 
-  render(convId, view, { isRunning = false, isLiveUpdate = false, hookState = null, liveTaskLog = null, baseDir, subagents = [], parentSession = null, cliInsights = null, artifacts = [] } = {}) {
+  render(convId, view, { isRunning = false, isLiveUpdate = false, hookState = null, liveTaskLog = null, baseDir, subagents = [], parentSession = null, cliInsights = null, artifacts = [], documentOutline = false } = {}) {
+    this.documentOutline = Boolean(documentOutline);
     if (baseDir !== undefined) this.baseDir = baseDir || '';
     this.lastSubagents = subagents;
     this.lastParentSession = parentSession;
@@ -2005,7 +2060,9 @@ export class TranscriptRenderer {
         : (turnEl.dataset.promptFull ? `${badge}: ${turnEl.dataset.promptFull}` : badge);
       const label = scheduleLabel || (snippet ? `${badge} · ${snippet}` : badge);
       seenIds.add(turnEl.id);
-      items.push({ id: turnEl.id, label, fullTitle, level: 0, isTurn: true });
+      if (!this.documentOutline) {
+        items.push({ id: turnEl.id, label, fullTitle, level: 0, isTurn: true });
+      }
       turnEl.querySelectorAll(':scope > .assistant-markdown').forEach((mdEl, mdIdx) => {
         const headings = mdEl.querySelectorAll('h1, h2, h3, h4, h5, h6');
         if (!headings.length) {
@@ -2023,12 +2080,14 @@ export class TranscriptRenderer {
             h.id = `${turnEl.id}-${baseSlug}`;
           }
           seenIds.add(h.id);
-          const level = Math.min(3, Number(h.tagName.slice(1)) || 1);
-          const txt = h.textContent.trim();
-          items.push({ id: h.id, label: txt, fullTitle: txt, level, isTurn: false });
+          const depth = Number(h.tagName.slice(1)) || 1;
+          const level = Math.min(3, depth);
+          const txt = h.textContent.replace(/\s+/g, ' ').trim();
+          items.push({ id: h.id, label: txt, fullTitle: txt, level, depth, isTurn: false });
         });
       });
     });
+    this.container.querySelectorAll('.assistant-markdown').forEach((node) => installHeadingFoldsDeep(node));
     return items;
   }
 }

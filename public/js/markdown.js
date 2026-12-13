@@ -76,6 +76,75 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function markdownTableCell(value) {
+  const lines = String(value ?? '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\u2028/g, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .split('\n')
+    .map((line) => line.replace(/\|/g, '\\|').trim());
+  while (lines.length > 1 && lines[0] === '') lines.shift();
+  while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  return lines.join(' \\\n');
+}
+
+function isTableContinuation(line) {
+  return /^\s*\|/.test(line) && /(?<!\\)\\[ \t]*$/.test(line);
+}
+
+/**
+ * A `\` at the end of a table row continues that row on the next line.
+ * The join becomes a line separator (U+2028) so the table stays one row
+ * and the cell still breaks visually.
+ */
+export function expandTableLineBreaks(markdown) {
+  const lines = String(markdown ?? '').replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let inFence = false;
+  for (const line of lines) {
+    const fence = /^\s*(```|~~~)/.test(line);
+    if (inFence) {
+      out.push(line);
+      if (fence) inFence = false;
+      continue;
+    }
+    if (fence) {
+      inFence = true;
+      out.push(line);
+      continue;
+    }
+    if (out.length && isTableContinuation(out[out.length - 1])) {
+      const prev = out.pop().replace(/\\[ \t]*$/, '');
+      out.push(`${prev}\u2028${line.replace(/^\s+/, '')}`);
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+function markdownAlignMark(align) {
+  if (align === 'left') return ':---';
+  if (align === 'center') return ':---:';
+  if (align === 'right') return '---:';
+  return '---';
+}
+
+/** GFM table: escaped pipes, one line per row, and alignment marks. */
+export function formatMarkdownTable(header, rows, align = []) {
+  const head = (header || []).map(markdownTableCell);
+  const body = (rows || []).map((row) => (row || []).map(markdownTableCell));
+  const cols = Math.max(head.length, ...body.map((row) => row.length), 0);
+  const pad = (cells) => {
+    const next = cells.slice(0, cols);
+    while (next.length < cols) next.push('');
+    return next;
+  };
+  const line = (cells) => `| ${pad(cells).join(' | ')} |`;
+  const separator = `| ${Array.from({ length: cols }, (_, i) => markdownAlignMark(align[i])).join(' | ')} |`;
+  return [line(head), separator, ...body.map(line)].join('\n');
+}
+
 export function slugifyHeading(text) {
   return String(text ?? '')
     .trim()
@@ -309,10 +378,34 @@ function renderLatex(expr, displayMode) {
     : `<code>${escapeHtml(expr)}</code>`;
 }
 
+function mathPlaceholderPattern() {
+  return /\uE000MATH_(BLOCK|INLINE)_(\d+)\uE001/g;
+}
+
+/** Turn protected math markers back into `$...$` / `$$...$$` source. */
+export function mathPlaceholdersToSource(text, mathTokens) {
+  return String(text ?? '').replace(mathPlaceholderPattern(), (_, kind, idxStr) => {
+    const token = mathTokens?.[Number(idxStr)];
+    if (!token) return '';
+    const expr = String(token.expr || '');
+    return kind === 'BLOCK' ? `$$\n${expr}\n$$` : `$${expr}$`;
+  });
+}
+
 function restoreMath(html, mathTokens) {
   if (!mathTokens.length) return html;
-  let out = html.replace(/<p>\s*(\uE000MATH_BLOCK_\d+\uE001)\s*<\/p>/g, '$1');
-  out = out.replace(/\uE000MATH_(BLOCK|INLINE)_(\d+)\uE001/g, (_, kind, idxStr) => {
+  let out = html.replace(/(<textarea\b[^>]*\bmd-copy-source\b[^>]*>)([\s\S]*?)(<\/textarea>)/g, (_, open, body, close) => {
+    const source = body.replace(mathPlaceholderPattern(), (__, kind, idxStr) => {
+      const token = mathTokens[Number(idxStr)];
+      if (!token) return '';
+      const expr = String(token.expr || '');
+      const latex = kind === 'BLOCK' ? `$$\n${expr}\n$$` : `$${expr}$`;
+      return escapeHtml(latex);
+    });
+    return open + source + close;
+  });
+  out = out.replace(/<p>\s*(\uE000MATH_BLOCK_\d+\uE001)\s*<\/p>/g, '$1');
+  out = out.replace(mathPlaceholderPattern(), (_, kind, idxStr) => {
     const token = mathTokens[Number(idxStr)];
     if (!token) return '';
     const rendered = renderLatex(token.expr, kind === 'BLOCK');
@@ -454,7 +547,7 @@ function createMarkedForBase(baseDir = '') {
               <button type="button" class="code-mini-btn" data-action="mmd-toggle-wide" title="${escapeHtml(t('mmdWideTip'))}">${escapeHtml(t('mmdWideBtn'))}</button>
               <button type="button" class="code-mini-btn" data-action="mmd-fullscreen" title="${escapeHtml(t('mmdFullscreenTip'))}">${escapeHtml(t('mmdFullscreenBtn'))}</button>
               <button type="button" class="code-mini-btn" data-action="mmd-download-svg" title="${escapeHtml(t('mmdDownloadTip'))}">${escapeHtml(t('mmdDownloadBtn'))}</button>
-              <button type="button" class="code-mini-btn" data-action="copy-raw">${escapeHtml(t('copyBtn'))}</button>
+              <button type="button" class="code-mini-btn" data-action="copy-raw" title="${escapeHtml(t('copySourceTip'))}">${escapeHtml(t('copySourceBtn'))}</button>
             </div>
           </div>
           <div class="mermaid-stage" title="${escapeHtml(t('mmdStageTip'))}">
@@ -470,9 +563,10 @@ function createMarkedForBase(baseDir = '') {
           <span>${escapeHtml(langLabel)} · ${lineCount} ${escapeHtml(t('linesUnit'))}</span>
           <div class="code-card-actions">
             <button type="button" class="code-mini-btn" data-action="toggle-wrap">${escapeHtml(t('wrapBtn'))}</button>
-            <button type="button" class="code-mini-btn" data-action="copy-code">${escapeHtml(t('copyBtn'))}</button>
+            <button type="button" class="code-mini-btn" data-action="copy-code" title="${escapeHtml(t('copySourceTip'))}">${escapeHtml(t('copySourceBtn'))}</button>
           </div>
         </div>
+        <textarea class="md-copy-source" hidden readonly>${escapeHtml(code)}</textarea>
         <pre><code class="${lang ? `language-${escapeHtml(lang)}` : ''}">${escapeHtml(code)}</code></pre>
       </div>`;
     },
@@ -494,10 +588,16 @@ function createMarkedForBase(baseDir = '') {
         }).join('');
         return `<tr>${cells}</tr>`;
       }).join('');
-      const expandBar = colCount >= 3
-        ? `<div class="table-card-header"><span>${escapeHtml(t('tableMeta', { cols: colCount, rows: rowCount }))}</span><button type="button" class="code-mini-btn" data-action="toggle-table-expand" title="${escapeHtml(t('tableExpandTip'))}">${escapeHtml(t('tableExpandBtn'))}</button></div>`
+      const markdown = formatMarkdownTable(
+        (token.header || []).map((cell) => cell.text || ''),
+        (token.rows || []).map((row) => row.map((cell) => cell.text || '')),
+        token.align || [],
+      );
+      const expandBtn = colCount >= 3
+        ? `<button type="button" class="code-mini-btn" data-action="toggle-table-expand" title="${escapeHtml(t('tableExpandTip'))}">${escapeHtml(t('tableExpandBtn'))}</button>`
         : '';
-      return `<div class="table-card">${expandBar}<div class="table-wrap"><table>${headerHtml}<tbody>${rowsHtml}</tbody></table></div></div>`;
+      const tableBar = `<div class="table-card-header"><span>${escapeHtml(t('tableMeta', { cols: colCount, rows: rowCount }))}</span><div class="code-card-actions"><button type="button" class="code-mini-btn" data-action="copy-table" title="${escapeHtml(t('copyTableTip'))}">${escapeHtml(t('copyTableBtn'))}</button>${expandBtn}</div></div>`;
+      return `<div class="table-card">${tableBar}<textarea class="md-copy-source" hidden readonly>${escapeHtml(markdown)}</textarea><div class="table-wrap"><table>${headerHtml}<tbody>${rowsHtml}</tbody></table></div></div>`;
     },
     blockquote(token) {
       const inner = this.parser.parse(token.tokens || []);
@@ -591,7 +691,7 @@ function splitTopLevelBlocks(md) {
 
 function renderBlockUncached(blockText, baseDir = '') {
   const m = getMarked(baseDir);
-  const { text, mathTokens } = extractMathAndCode(blockText);
+  const { text, mathTokens } = extractMathAndCode(expandTableLineBreaks(blockText));
   if (!m) return `<pre>${escapeHtml(blockText)}</pre>`;
   const rawHtml = m.parse(text);
   return restoreMath(rawHtml, mathTokens);
@@ -1209,6 +1309,171 @@ export function rethemeMermaidDiagrams(theme = 'light') {
   });
 }
 
+const headingFoldSets = new Map();
+let headingFoldScope = 'global';
+
+export function setHeadingFoldScope(scope) {
+  headingFoldScope = scope || 'global';
+}
+
+function currentHeadingFoldSet() {
+  let set = headingFoldSets.get(headingFoldScope);
+  if (!set) {
+    set = new Set();
+    headingFoldSets.set(headingFoldScope, set);
+  }
+  return set;
+}
+
+export function isHeadingFolded(id) {
+  return Boolean(id && currentHeadingFoldSet().has(id));
+}
+
+export function setHeadingFolded(id, folded) {
+  if (!id) return;
+  const set = currentHeadingFoldSet();
+  if (folded) set.add(id);
+  else set.delete(id);
+}
+
+export function toggleHeadingFolded(id) {
+  setHeadingFolded(id, !isHeadingFolded(id));
+  return isHeadingFolded(id);
+}
+
+export function clearHeadingFolds() {
+  currentHeadingFoldSet().clear();
+}
+
+export function tocItemDepth(item) {
+  const depth = Number(item?.depth);
+  if (Number.isFinite(depth)) return depth;
+  return Number(item?.level) || 0;
+}
+
+export function tocItemHasChildren(items, index) {
+  const depth = tocItemDepth(items[index]);
+  for (let j = index + 1; j < items.length; j++) {
+    const next = tocItemDepth(items[j]);
+    if (next <= depth) return false;
+    return true;
+  }
+  return false;
+}
+
+/** Which outline rows are hidden because an ancestor heading is folded. */
+export function tocFoldVisibility(items, collapsedIds) {
+  const collapsed = collapsedIds instanceof Set ? collapsedIds : new Set(collapsedIds || []);
+  const hidden = [];
+  const stack = [];
+  for (let i = 0; i < items.length; i++) {
+    const depth = tocItemDepth(items[i]);
+    while (stack.length && stack[stack.length - 1].depth >= depth) stack.pop();
+    hidden.push(stack.some((entry) => entry.collapsed));
+    stack.push({
+      depth,
+      collapsed: collapsed.has(items[i].id) && tocItemHasChildren(items, i),
+    });
+  }
+  return hidden;
+}
+
+const FOLD_CHEVRON_SVG = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>`;
+
+export function paintFoldButton(btn, collapsed) {
+  if (!btn) return;
+  btn.classList.toggle('is-collapsed', collapsed);
+  btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  btn.title = t(collapsed ? 'expandHeadingTip' : 'foldHeadingTip');
+}
+
+function isFoldableHeadingNode(node) {
+  if (!node || node.nodeType !== 1) return false;
+  if (/^H[1-6]$/.test(node.tagName)) return true;
+  return Number(node.dataset?.headingLevel) > 0;
+}
+
+function foldableHeadingLevel(node) {
+  if (/^H[1-6]$/.test(node.tagName)) return Number(node.tagName[1]);
+  return Number(node.dataset.headingLevel) || 1;
+}
+
+function headingFoldBodyHasContent(body) {
+  if (!body) return false;
+  for (const node of body.childNodes) {
+    if (node.nodeType === 3 && node.textContent.trim()) return true;
+    if (node.nodeType === 1) return true;
+  }
+  return false;
+}
+
+function prependHeadingFoldButton(heading) {
+  if (!heading?.id || heading.querySelector(':scope > .md-fold')) return;
+  const collapsed = isHeadingFolded(heading.id);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'md-fold';
+  btn.dataset.foldHeading = heading.id;
+  btn.innerHTML = FOLD_CHEVRON_SVG;
+  paintFoldButton(btn, collapsed);
+  heading.prepend(btn);
+}
+
+/**
+ * Group each heading with the content that belongs to it, up to the next
+ * heading of the same or higher level. Deeper headings stay nested inside.
+ */
+export function installHeadingFolds(container) {
+  if (!container || container.querySelector(':scope > .md-fold-section')) return;
+  const children = [...container.childNodes];
+  if (!children.some(isFoldableHeadingNode)) return;
+
+  const fragment = document.createDocumentFragment();
+  const stack = [];
+  let cursor = fragment;
+  const closeTo = (level) => {
+    while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+    cursor = stack.length ? stack[stack.length - 1].body : fragment;
+  };
+
+  for (const node of children) {
+    if (!isFoldableHeadingNode(node)) {
+      cursor.appendChild(node);
+      continue;
+    }
+    const level = foldableHeadingLevel(node);
+    closeTo(level);
+    const section = document.createElement('div');
+    section.className = 'md-fold-section';
+    section.dataset.foldSection = '1';
+    section.dataset.headingLevel = String(level);
+    section.dataset.headingId = node.id || '';
+    if (node.id && isHeadingFolded(node.id)) section.classList.add('is-collapsed');
+    prependHeadingFoldButton(node);
+    const body = document.createElement('div');
+    body.className = 'md-fold-body';
+    section.append(node, body);
+    cursor.appendChild(section);
+    stack.push({ level, body });
+    cursor = body;
+  }
+
+  fragment.querySelectorAll('.md-fold-section').forEach((section) => {
+    const body = section.querySelector(':scope > .md-fold-body');
+    if (headingFoldBodyHasContent(body)) return;
+    section.querySelector(':scope > :is(h1, h2, h3, h4, h5, h6, [data-heading-level]) > .md-fold')?.remove();
+  });
+  container.appendChild(fragment);
+}
+
+export function installHeadingFoldsDeep(root) {
+  if (!root) return;
+  installHeadingFolds(root);
+  root.querySelectorAll('.assistant-markdown').forEach((node) => {
+    if (node !== root) installHeadingFolds(node);
+  });
+}
+
 export function enhanceMarkdownDom(container, theme = 'light') {
   if (!container) return;
 
@@ -1247,6 +1512,17 @@ export function downloadSvgElement(svgEl, filename = 'mermaid-diagram.svg') {
   a.download = filename;
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+async function copyControlText(btn, text) {
+  try {
+    await navigator.clipboard.writeText(text || '');
+    const orig = btn.textContent;
+    btn.textContent = t('copiedBtn');
+    setTimeout(() => { btn.textContent = orig; }, 1400);
+  } catch {
+    // Clipboard denied
+  }
 }
 
 export function attachCodeCardInteractions(root, { onOpenLocalLink, onOpenConversation, onZoomImage, onFullscreenMermaid } = {}) {
@@ -1316,6 +1592,14 @@ export function attachCodeCardInteractions(root, { onOpenLocalLink, onOpenConver
       return;
     }
 
+    if (action === 'copy-table') {
+      const tableCard = btn.closest('.table-card');
+      const source = tableCard?.querySelector('.md-copy-source');
+      const text = source ? source.value : '';
+      await copyControlText(btn, text);
+      return;
+    }
+
     if (action === 'toggle-table-expand') {
       const tableCard = btn.closest('.table-card');
       if (!tableCard) return;
@@ -1378,17 +1662,11 @@ export function attachCodeCardInteractions(root, { onOpenLocalLink, onOpenConver
     }
 
     if (action === 'copy-code' || action === 'copy-raw') {
+      const source = card.querySelector('.md-copy-source');
       const text = action === 'copy-raw'
         ? (card.dataset.mermaidSrc || '')
-        : (card.querySelector('pre code')?.textContent || '');
-      try {
-        await navigator.clipboard.writeText(text);
-        const orig = btn.textContent;
-        btn.textContent = t('copiedBtn');
-        setTimeout(() => { btn.textContent = orig; }, 1400);
-      } catch {
-        // Clipboard denied fallback
-      }
+        : (source ? source.value : (card.querySelector('pre code')?.textContent || ''));
+      await copyControlText(btn, text);
     }
   });
 }
