@@ -4,6 +4,22 @@ All notable changes to **Antigravity Session Preview (`agy-session-preview`)** w
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-13
+
+### Added
+- **Heading folds**: Each heading in the Outline and in the preview can collapse everything under it, down to the next heading of the same or higher level. The two stay in sync. `Collapse all` and `Expand all` sit in one split bar on both the Outline and the preview. Execution steps still have no global expand/collapse.
+- **Copy source and copy table**: A code block copies its source, without the fence. A table copies as Markdown. Formulas stay as `$...$`. A line break inside a cell is a real newline, with `\` at the end of the line so the row continues.
+- **Pinned floating windows**: The Tools window and a hyperlink preview can be dragged and resized. Pin keeps that window open when you click elsewhere. Several pinned previews can stay open together. An unpinned window closes when you click the page.
+
+### Changed
+- **Tools sits immediately left of Preferences**, and Preferences stays immediately left of Sync.
+- **`/btw` cards**: The latest note starts open. The others start collapsed, and a manual open or close is kept while you remain in that conversation.
+- **Saved Turns outline**: The outline lists that document's headings. A document with no headings still has one lead-word target.
+
+### Fixed
+- **`/btw` scroll stays put** when a new agent message refreshes the preview, unless the side questions themselves changed. A half-typed manual note is kept too.
+- **Pasted file path**: `@E:\...\note.md`, a quoted path, or `file://` opens that file. The path is shown at the top, and relative images (including `%20`) resolve from the file's folder. A clip whose text matches the file is bound back to it instead of staying pathless.
+
 ## [0.4.6] - 2026-12-10
 
 ### Added

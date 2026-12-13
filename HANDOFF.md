@@ -1,7 +1,7 @@
 # HANDOFF — Antigravity Session Preview (`agy-session-preview`)
 
-> **Last Updated**: 2026-12-10
-> **Current Version**: `v0.4.6`
+> **Last Updated**: 2026-12-13
+> **Current Version**: `v0.4.7`
 > **Repository**: `E:\OpenSources2\agy_plugin\antigravity-markdown-preview`
 > **Remote**: `git@github.com:ChengzhuUwU/antigravity-session-preview.git` (`https://github.com/ChengzhuUwU/antigravity-session-preview`)
 
@@ -25,6 +25,7 @@ This document provides complete architectural context, user UX contracts, platfo
 
 | Date | Tag / Version | Commit | Highlights |
 |---|---|---|---|
+| 2026-12-13 | `v0.4.7` | `v0.4.7` | Heading folds with Collapse all / Expand all; code and Markdown table copy (cell breaks are real newlines continued with `\`); Tools and hyperlink windows move, resize, and pin, and several pinned previews can stay open; Tools sits left of Preferences; `/btw` scroll and the latest card stay stable; a pasted `@file` shows its path and resolves relative images |
 | 2026-12-10 | `v0.4.6` | `v0.4.6` | `/btw` and hyperlink popups are resizable; project folders can be dragged and a project with a new root session returns to the top; live runs stay visible while thinking or executing; finished subagents stay read; `/btw` forks stay out of the project list |
 | 2026-12-07 | `v0.4.5` | `v0.4.5` | Tools open in a popup attached to the button; Outline width is draggable; short tables fill the pane; Docs / Clips shows the file path; narrow Mermaid stays nearer its natural size; new sessions and isolated subagents stay in the right sidebar place; table code and file links no longer break their cells |
 | 2026-11-29 | `v0.4.4` | `v0.4.4` | `agy-preview update` / `--update` downloads the latest GitHub release, replaces the installed plugin, and restarts a running preview server without touching notes, clips, or saved turns |
@@ -103,12 +104,12 @@ flowchart LR
   - [server/transcript.mjs](server/transcript.mjs#L650-L950) — `TranscriptReader` (byte-offset incremental `.jsonl` tailing) & `buildNormalizedView()` (turn grouping, `/schedule` wakeups as their own turns, `edit_file` unified diff extraction, intermediate vs final Markdown tagging, `/context` 10×10 token estimation, and `/usage` 5h/7d rolling aggregation).
   - [server/custom-preview.mjs](server/custom-preview.mjs#L126-L185) — `locateDroppedFileOnDisk()` (matches browser-dropped files byte-for-byte across known workspaces so relative links resolve against the true source folder) & `CustomPreviewStore` (`docs-store.json` + `clips/`).
 - **Frontend SPA (`public/`)**:
-  - [public/index.html](public/index.html#L56-L92) — Topbar layout (`#prefs-dropdown-wrap` immediately left of `#sync-btn`, `#jump-top-btn`/`#jump-bottom-btn`, `#tools-dropdown-wrap`, `#export-btn`, and `#toc-toggle-btn` at far top-right) + `plugin:` Blob module loader ([public/index.html](public/index.html#L240-L274)).
+  - [public/index.html](public/index.html#L56-L92) — Topbar layout (`#tools-dropdown-wrap` immediately left of `#prefs-dropdown-wrap`, which stays immediately left of `#sync-btn`; `#toc-toggle-btn` at far top-right) + `plugin:` Blob module loader ([public/index.html](public/index.html#L240-L274)). Floating Tools and hyperlink windows live in `#float-layer`.
   - [public/js/i18n.js](public/js/i18n.js#L1-L416) — Bilingual dictionary (`en` default, `zh` Simplified Chinese) + `getLang()`, `setLang()`, `t()`, `applyStaticI18n()`.
   - [public/js/markdown.js](public/js/markdown.js#L261-L497) — Block-memoized `Marked` + `KaTeX` + CJK bold fix + GitHub/Obsidian Alerts (`[!NOTE]`..`[!CAUTION]`) + expandable wide tables (`Tables: Expand`, `max-width: 30vw` per column).
   - [public/js/markdown.js](public/js/markdown.js#L499-L760) — Mermaid v12 + ELK orthogonal layout (`layout: 'elk'`), `roundOrthogonalSvgPath()`, `polishMermaidSvgToGptStyle()`, `bindPanZoomViewport()`, and `.svg` vector export.
   - [public/js/transcript-view.js](public/js/transcript-view.js#L583-L995) — `TranscriptRenderer` (signature-diffed DOM updates, auto-collapsed `Execution process`, inline subagent cards, and `/btw` · `/context` · `/usage` drawer rendering).
-  - [public/js/app.js](public/js/app.js#L78-L235) — `renderPrefsMenu()`, `applyAppearance()`, `applyLanguage()`, SSE live sync, project-grouped sidebar, `Docs / Clips` hover preview + drag-reorder + inline rename, popup modal (`#file-preview-modal`), and split side preview (`#side-preview-pane`).
+  - [public/js/app.js](public/js/app.js#L78-L235) — `renderPrefsMenu()`, `applyAppearance()`, `applyLanguage()`, SSE live sync, project-grouped sidebar, `Docs / Clips` hover preview + drag-reorder + inline rename, floating hyperlink windows (move, resize, pin; several pinned at once), and split side preview (`#side-preview-pane`).
   - [public/styles.css](public/styles.css) — `2 × 8` theme tokens (`html[data-theme="light|dark"][data-palette="..."]`), layout flexbox hierarchy, callouts, tables, and pan/zoom canvases.
 - **Tests**:
   - [tests/preview.test.mjs](tests/preview.test.mjs) — 8 unit & integration test suites covering tool arg unquoting, normalized transcript views, `/context` + `/usage` telemetry, hyperlink classification, byte-exact dropped-file path resolution, incremental JSONL tailing, `stream-json` parsing, and HTTP/SSE security boundaries.
@@ -121,18 +122,18 @@ When modifying the UI or docs, strictly preserve these explicit user design deci
 
 1. **Zero `Claude Code` / `Claude Desktop` Branding**: Never mention or compare against `Claude Code` in UI labels, code comments, `README.md`, `CHANGELOG.md`, or commit messages.
 2. **Unified `Preferences ▾` Menu Left of `↻ Sync`**:
-   - All persistent display settings (`Language`, `Font: Sans / Serif`, `Width: Normal / Wide`, `Tables: Fit / Expand`, `2` Light/Dark modes, and `8` Color Palettes) live inside `#prefs-dropdown-wrap` immediately to the **left** of `#sync-btn`.
+   - `#tools-btn` sits immediately to the **left** of `#prefs-dropdown-wrap`. All persistent display settings (`Language`, `Font: Sans / Serif`, `Width: Normal / Wide`, `Tables: Fit / Expand`, `2` Light/Dark modes, and `8` Color Palettes) live inside `#prefs-dropdown-wrap` immediately to the **left** of `#sync-btn`.
    - Inside `#prefs-menu`, keep the **`2` (`Light` / `Dark`)** mode options visually separated by a divider from the **`8` color palettes** (`parchment`, `lavender`, `sakura`, `matcha`, `glacier`, `amber`, `celadon`, `slate`).
    - Default UI language MUST remain **English (`'en'`)**, with complete real-time parity when toggled to **Simplified Chinese (`'zh'`)**.
 3. **Top-Right `Outline` & Always-Collapsed Execution**:
    - Keep `Outline` (`#toc-toggle-btn`) at the **far top-right** of the topbar.
-   - **Do NOT add global `Expand All` / `Collapse All` buttons**. Intermediate reasoning chains and tool calls stay folded inside per-turn `Execution process` cards by default (and auto-collapse when an active turn completes).
+   - **Do NOT add a global Expand all / Collapse all for Execution process**. Intermediate reasoning chains and tool calls stay folded inside per-turn `Execution process` cards by default (and auto-collapse when an active turn completes). Heading sections are separate: the Outline and the preview each have a split `Collapse all` / `Expand all` bar, and each heading can fold its own subsection.
    - If a final assistant message or Docs/Clips body has no `#`–`######` heading, the Outline still shows one lead-word jump target. Existing headings win, and `h4`–`h6` appear clamped to level 3.
    - Subagents in the left `Sessions` tree stay collapsed by default (`▸ N subagents`), while remaining accessible inside the session view (`Subagents invoked in this session` + `Open Subagent` / `← Parent`).
 4. **Open Session at Latest User Input**:
    - Opening a conversation scrolls automatically to the **last `.user-card`** (`scrollToLastUserTurn()`), while `⤒` / `⤓` topbar buttons jump to top/bottom on demand.
 5. **Dual Hyperlink Preview Model**:
-   - Clicking a local hyperlink directly opens the centered **Popup Preview Modal** (`#file-preview-modal`).
+   - Clicking a local hyperlink opens a **floating window** (`#float-layer` `.file-float`). Drag the title bar to move it, and drag an edge or corner to resize. It is unpinned by default, so a click elsewhere on the page closes it. **Pin** keeps it open, and several pinned windows can stay up together. The Tools window follows the same move, resize, and pin rules.
    - Clicking the adjacent **`Open in sidebar`** pill (rendered on all previewable Markdown/code/image links) opens the resizable **Right Split Pane** (`#side-preview-pane`).
    - Both views (plus the `Docs / Clips` Base Dir ribbon) provide **`📂 Folder`** (`POST /api/reveal-in-folder`) to select the file in OS Explorer/Finder.
    - `Docs / Clips` mode hides the `antigravity-cli` flavor dropdown since standalone docs are flavor-independent.
