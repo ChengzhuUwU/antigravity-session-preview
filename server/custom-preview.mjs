@@ -30,35 +30,49 @@ export function stripAnsi(text) {
   return String(text ?? '').replace(ANSI_RE, '');
 }
 
-function cleanSingleLinePathCandidate(raw) {
+function unwrapSinglePathToken(raw) {
   if (!raw || typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.includes('\n') || trimmed.includes('\r') || trimmed.length > 520) return '';
-  let unquoted = trimmed;
-  if (
-    (unquoted.startsWith('"') && unquoted.endsWith('"')) ||
-    (unquoted.startsWith("'") && unquoted.endsWith("'"))
-  ) {
-    unquoted = unquoted.slice(1, -1).trim();
+  let text = raw.trim();
+  if (!text || text.includes('\n') || text.includes('\r') || text.length > 520) return '';
+  const peel = () => {
+    if (
+      ((text.startsWith('"') && text.endsWith('"')) ||
+        (text.startsWith("'") && text.endsWith("'")) ||
+        (text.startsWith('<') && text.endsWith('>'))) &&
+      text.length >= 2
+    ) {
+      text = text.slice(1, -1).trim();
+      return true;
+    }
+    return false;
+  };
+  peel();
+  peel();
+  if (text.startsWith('@')) {
+    text = text.slice(1).trim();
+    peel();
+    peel();
   }
-  if (unquoted.startsWith('file:///')) {
+  if (text.startsWith('file:///')) {
     try {
-      let p = decodeURIComponent(new URL(unquoted).pathname);
+      let p = decodeURIComponent(new URL(text).pathname);
       if (process.platform === 'win32' && /^\/[a-zA-Z]:/.test(p)) p = p.slice(1);
-      unquoted = p;
+      text = p;
     } catch {
       return '';
     }
   }
-  if (/^(?:[a-zA-Z]:[\\/]|\/|\.{1,2}[\\/])/.test(unquoted)) {
-    try {
-      const resolved = resolve(unquoted);
-      if (existsSync(resolved) && statSync(resolved).isFile()) {
-        return resolved;
-      }
-    } catch {
-      return '';
-    }
+  return text;
+}
+
+function cleanSingleLinePathCandidate(raw) {
+  const unquoted = unwrapSinglePathToken(raw);
+  if (!unquoted || !/^(?:[a-zA-Z]:[\\/]|\/|\.{1,2}[\\/])/.test(unquoted)) return '';
+  try {
+    const resolved = resolve(unquoted);
+    if (existsSync(resolved) && statSync(resolved).isFile()) return resolved;
+  } catch {
+    return '';
   }
   return '';
 }
@@ -588,8 +602,12 @@ export class CustomPreviewStore {
     let text = content;
     let displayTitle = title;
 
-    const detectedSingleLine = !filePath ? cleanSingleLinePathCandidate(content) : '';
-    let effectiveFilePath = filePath || detectedSingleLine;
+    let effectiveFilePath = '';
+    if (typeof filePath === 'string' && filePath.trim()) {
+      effectiveFilePath = unwrapSinglePathToken(filePath) || filePath.trim();
+    }
+    if (!effectiveFilePath) effectiveFilePath = cleanSingleLinePathCandidate(content);
+    if (!effectiveFilePath) effectiveFilePath = cleanSingleLinePathCandidate(baseDir);
 
     if (!effectiveFilePath && droppedFilename && typeof content === 'string' && content.length > 0) {
       const located = locateDroppedFileOnDisk(droppedFilename, content, extraRoots);
@@ -629,9 +647,12 @@ export class CustomPreviewStore {
     if (resolvedPath) {
       resolvedBaseDir = dirname(resolvedPath);
     } else if (baseDir && typeof baseDir === 'string' && baseDir.trim()) {
-      const candidateBase = resolve(baseDir.trim().replace(/^["']|["']$/g, ''));
-      if (existsSync(candidateBase)) {
-        resolvedBaseDir = statSync(candidateBase).isDirectory() ? candidateBase : dirname(candidateBase);
+      const token = unwrapSinglePathToken(baseDir) || baseDir.trim().replace(/^["']|["']$/g, '');
+      if (token) {
+        const candidateBase = resolve(token);
+        if (existsSync(candidateBase)) {
+          resolvedBaseDir = statSync(candidateBase).isDirectory() ? candidateBase : dirname(candidateBase);
+        }
       }
     }
 
@@ -639,6 +660,16 @@ export class CustomPreviewStore {
     if (!targetId && resolvedPath) {
       for (const [existingId, item] of this.#items.entries()) {
         if (item.filePath === resolvedPath) {
+          targetId = existingId;
+          break;
+        }
+      }
+    }
+    if (!targetId && resolvedPath && !isBinaryMedia && text) {
+      const norm = text.replace(/\r\n/g, '\n');
+      for (const [existingId, item] of this.#items.entries()) {
+        if (item.filePath || !item.rawText) continue;
+        if (item.rawText.replace(/\r\n/g, '\n') === norm) {
           targetId = existingId;
           break;
         }
@@ -681,13 +712,26 @@ export class CustomPreviewStore {
       if (existing.parsed) existing.parsed.title = existing.title;
     }
     if (typeof baseDir === 'string') {
-      const trimmed = baseDir.trim().replace(/^["']|["']$/g, '');
-      if (!trimmed) {
+      const token = unwrapSinglePathToken(baseDir) || baseDir.trim().replace(/^["']|["']$/g, '');
+      if (!token) {
         existing.baseDir = '';
       } else {
-        const candidate = resolve(trimmed);
+        const candidate = resolve(token);
         if (existsSync(candidate)) {
-          existing.baseDir = statSync(candidate).isDirectory() ? candidate : dirname(candidate);
+          if (statSync(candidate).isDirectory()) {
+            existing.baseDir = candidate;
+          } else {
+            existing.filePath = candidate;
+            existing.baseDir = dirname(candidate);
+            const mediaKind = detectMediaDocKind(candidate);
+            const isBinaryMedia = Boolean(mediaKind && mediaKind !== 'csv');
+            if (!isBinaryMedia) {
+              try { existing.rawText = readFileSync(candidate, 'utf-8'); } catch {}
+            } else {
+              existing.rawText = '';
+            }
+            existing.parsed = this.#buildFileParsed(candidate, existing.rawText, existing.mode, existing.title);
+          }
         }
       }
     }
