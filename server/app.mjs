@@ -448,7 +448,35 @@ export function classifyFile(filePath) {
   return { kind: 'unknown', ext, lang: EXT_TO_LANG[ext] || 'plaintext' };
 }
 
-export function spawnAppWindow(url) {
+export function appWindowLaunchArgs(url, { x, y, width, height } = {}) {
+  const args = [`--app=${url}`, '--new-window'];
+  const w = Number(width);
+  const h = Number(height);
+  const left = Number(x);
+  const top = Number(y);
+  if (Number.isFinite(w) && Number.isFinite(h) && w >= 320 && h >= 200) {
+    args.push(`--window-size=${Math.round(w)},${Math.round(h)}`);
+  }
+  if (Number.isFinite(left) && Number.isFinite(top)) {
+    args.push(`--window-position=${Math.round(left)},${Math.round(top)}`);
+  }
+  return args;
+}
+
+export function isPopoutLaunchUrl(raw, expectedHost = '') {
+  let target;
+  try {
+    target = new URL(String(raw || ''));
+  } catch {
+    return false;
+  }
+  if (target.protocol !== 'http:') return false;
+  if (expectedHost && target.host !== expectedHost) return false;
+  const kind = target.searchParams.get('popout');
+  return kind === 'file' || kind === 'tools';
+}
+
+export function spawnAppWindow(url, box = {}) {
   const winCandidates = [
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -463,7 +491,7 @@ export function spawnAppWindow(url) {
   const browser = candidates.find((p) => existsSync(p)) || '';
 
   if (browser) {
-    const child = spawn(browser, [`--app=${url}`, '--new-window'], { detached: true, stdio: 'ignore' });
+    const child = spawn(browser, appWindowLaunchArgs(url, box), { detached: true, stdio: 'ignore' });
     child.unref();
     return { launchedWith: browser, mode: 'app-window' };
   }
@@ -1771,7 +1799,8 @@ export function createPreviewEngine({
       try {
         const body = await readJsonBody(req);
         if (body.openWindow && typeof body.url === 'string' && body.url.startsWith('http://127.0.0.1:')) {
-          const launched = spawnAppWindow(body.url);
+          const box = isPopoutLaunchUrl(body.url, req.headers.host || '') ? body : {};
+          const launched = spawnAppWindow(body.url, box);
           return sendJson(res, 200, { ok: true, window: launched, clients: sseClients.size });
         }
         let resolvedTitle = typeof body.title === 'string' ? body.title.trim() : '';

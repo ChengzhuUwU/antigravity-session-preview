@@ -3472,15 +3472,17 @@ function bringFloatToFront(win) {
   win.style.zIndex = String(floatZ);
 }
 
-function clampFloatWindow(win, left, top, width, height) {
+function clampFloatWindow(win, left, top, width, height, { freePosition = false } = {}) {
   const minW = 320;
   const minH = 200;
-  const maxW = Math.max(minW, window.innerWidth - 16);
-  const maxH = Math.max(minH, window.innerHeight - 16);
-  const w = Math.round(Math.max(minW, Math.min(maxW, width)));
-  const h = Math.round(Math.max(minH, Math.min(maxH, height)));
-  const l = Math.round(Math.max(8, Math.min(left, window.innerWidth - w - 8)));
-  const t = Math.round(Math.max(8, Math.min(top, window.innerHeight - 48)));
+  const w = Math.round(Math.max(minW, width));
+  const h = Math.round(Math.max(minH, height));
+  let l = Math.round(left);
+  let t = Math.round(top);
+  if (!freePosition) {
+    l = Math.max(8, Math.min(l, window.innerWidth - Math.min(w, window.innerWidth - 16) - 8));
+    t = Math.max(8, Math.min(t, window.innerHeight - 48));
+  }
   win.style.width = `${w}px`;
   win.style.height = `${h}px`;
   win.style.left = `${l}px`;
@@ -3585,10 +3587,79 @@ async function loadFileIntoWindow(win, rawHref, baseDir = '') {
   }
 }
 
+let popoutSeq = 0;
+
+function isPopoutPage() {
+  return document.documentElement.classList.contains('is-popout');
+}
+
+function popoutWindowName(kind, key) {
+  if (kind === 'tools') return 'amp-tools';
+  let hash = 0;
+  const text = String(key || '');
+  for (let i = 0; i < text.length; i += 1) hash = (hash * 33 + text.charCodeAt(i)) >>> 0;
+  return `amp-file-${hash.toString(36)}`;
+}
+
+function nextPopoutBox(kind) {
+  const key = kind === 'tools' ? BTW_POPUP_SIZE_KEY : FILE_PREVIEW_SIZE_KEY;
+  let width = kind === 'tools' ? 520 : 960;
+  let height = kind === 'tools' ? 680 : 860;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || 'null');
+    if (saved && Number(saved.w) >= 320 && Number(saved.h) >= 200) {
+      width = Number(saved.w);
+      height = Number(saved.h);
+    }
+  } catch {}
+  const slot = popoutSeq % 6;
+  popoutSeq += 1;
+  return {
+    width: Math.round(width),
+    height: Math.round(height),
+    left: Math.round((window.screenX || 0) + 80 + slot * 28),
+    top: Math.round((window.screenY || 0) + 64 + slot * 28),
+  };
+}
+
+function openPopoutWindow(params, box) {
+  const url = new URL('/', window.location.origin);
+  for (const [key, value] of Object.entries(params)) {
+    if (value != null && String(value) !== '') url.searchParams.set(key, String(value));
+  }
+  const features = `popup=yes,width=${box.width},height=${box.height},left=${Math.round(box.left)},top=${Math.round(box.top)}`;
+  let child = null;
+  try {
+    child = window.open(url.toString(), box.name || 'amp-popout', features);
+  } catch {}
+  if (child) {
+    try { child.focus(); } catch {}
+    return true;
+  }
+  apiFetch('/api/focus', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      openWindow: true,
+      url: url.toString(),
+      x: box.left,
+      y: box.top,
+      width: box.width,
+      height: box.height,
+    }),
+  }).then(async (res) => {
+    if (!res.ok) showToast(t('popoutErr'), true);
+  }).catch(() => showToast(t('popoutErr'), true));
+  return true;
+}
+
 async function openInPopupModal(rawHref, baseDir = '') {
-  const win = ensureFileFloat();
-  if (!win) return;
-  await loadFileIntoWindow(win, rawHref, baseDir);
+  const box = nextPopoutBox('file');
+  openPopoutWindow({
+    popout: 'file',
+    path: rawHref,
+    base: baseDir || state.currentBaseDir || '',
+  }, { ...box, name: popoutWindowName('file', `${baseDir || state.currentBaseDir || ''}\0${rawHref}`) });
 }
 
 function frontFileFloat() {
@@ -3606,13 +3677,16 @@ function dismissUnpinnedFloats() {
     state.activeCliToolTab = null;
     renderCliToolsDrawer();
   }
-  syncMarkdownViewControls();
 }
 
 function placeToolsWindow(drawer) {
   if (!drawer) return;
   const layer = el('float-layer');
   if (layer && drawer.parentElement !== layer) layer.appendChild(drawer);
+  if (isPopoutPage()) {
+    bringFloatToFront(drawer);
+    return;
+  }
   if (drawer.dataset.userPlaced === '1' || drawer.dataset.autoPlaced === '1') {
     bringFloatToFront(drawer);
     return;
@@ -3646,6 +3720,14 @@ function initFloatWindows() {
         win,
         startX: e.clientX,
         startY: e.clientY,
+        startScreenX: e.screenX,
+        startScreenY: e.screenY,
+        grabX: e.screenX - window.screenX,
+        grabY: e.screenY - window.screenY,
+        originX: window.screenX,
+        originY: window.screenY,
+        originW: window.outerWidth,
+        originH: window.outerHeight,
         left: rect.left,
         top: rect.top,
         width: rect.width,
@@ -3655,6 +3737,7 @@ function initFloatWindows() {
       document.body.style.userSelect = 'none';
       return;
     }
+    if (isPopoutPage()) return;
     if (e.target.closest('.float-window, #tools-btn, #tools-menu, #paste-modal, #image-modal, #mermaid-modal, #auth-lock-overlay')) return;
     dismissUnpinnedFloats();
   });
@@ -3666,8 +3749,35 @@ function initFloatWindows() {
     if (!drag.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
     drag.moved = true;
     drag.win.classList.add(drag.kind === 'move' ? 'is-dragging' : 'popup-resizing');
+    if (isPopoutPage()) {
+      if (drag.kind === 'move') {
+        window.moveTo(e.screenX - drag.grabX, e.screenY - drag.grabY);
+        return;
+      }
+      const dx = e.screenX - drag.startScreenX;
+      const dy = e.screenY - drag.startScreenY;
+      let x = drag.originX;
+      let y = drag.originY;
+      let w = drag.originW;
+      let h = drag.originH;
+      if (drag.dir.includes('e')) w = drag.originW + dx;
+      if (drag.dir.includes('s')) h = drag.originH + dy;
+      if (drag.dir.includes('w')) {
+        w = drag.originW - dx;
+        x = drag.originX + dx;
+      }
+      if (drag.dir.includes('n')) {
+        h = drag.originH - dy;
+        y = drag.originY + dy;
+      }
+      w = Math.max(320, Math.round(w));
+      h = Math.max(200, Math.round(h));
+      window.resizeTo(w, h);
+      if (drag.dir.includes('w') || drag.dir.includes('n')) window.moveTo(Math.round(x), Math.round(y));
+      return;
+    }
     if (drag.kind === 'move') {
-      clampFloatWindow(drag.win, drag.left + dx, drag.top + dy, drag.width, drag.height);
+      clampFloatWindow(drag.win, drag.left + dx, drag.top + dy, drag.width, drag.height, { freePosition: true });
       return;
     }
     let left = drag.left;
@@ -3684,7 +3794,7 @@ function initFloatWindows() {
       height = drag.height - dy;
       top = drag.top + dy;
     }
-    clampFloatWindow(drag.win, left, top, width, height);
+    clampFloatWindow(drag.win, left, top, width, height, { freePosition: true });
   });
 
   window.addEventListener('mouseup', () => {
@@ -3721,6 +3831,10 @@ function initFloatWindows() {
     const win = e.target.closest('.file-float');
     if (!win) return;
     if (e.target.closest('[data-float-close]')) {
+      if (isPopoutPage()) {
+        window.close();
+        return;
+      }
       win.remove();
       syncMarkdownViewControls();
       return;
@@ -4904,7 +5018,7 @@ async function bootstrap() {
 
   const mdCallbacks = {
     onOpenLocalLink: (rawHref, baseDir, previewMode = 'popup') => {
-      if (previewMode === 'sidebar') {
+      if (previewMode === 'sidebar' && !isPopoutPage()) {
         openInSidePreview(rawHref, baseDir);
       } else {
         openInPopupModal(rawHref, baseDir);
@@ -5470,9 +5584,18 @@ async function bootstrap() {
     const btn = e.target.closest('[data-open-cli-tool]');
     if (!btn) return;
     const targetTab = btn.dataset.openCliTool;
-    state.activeCliToolTab = state.activeCliToolTab === targetTab ? null : targetTab;
     el('tools-menu')?.classList.add('hidden');
-    renderCliToolsDrawer();
+    if (!state.activeConvId) {
+      showToast(t('selectSession'));
+      return;
+    }
+    const box = nextPopoutBox('tools');
+    openPopoutWindow({
+      popout: 'tools',
+      conv: state.activeConvId,
+      flavor: state.flavor || '',
+      tab: targetTab,
+    }, { ...box, name: 'amp-tools' });
   });
 
   el('cli-tools-drawer')?.addEventListener('toggle', (e) => {
@@ -5489,6 +5612,10 @@ async function bootstrap() {
       return;
     }
     if (e.target.closest('[data-close-cli-drawer]')) {
+      if (isPopoutPage()) {
+        window.close();
+        return;
+      }
       const drawer = el('cli-tools-drawer');
       if (drawer) drawer.dataset.pinned = '0';
       state.activeCliToolTab = null;
@@ -5905,6 +6032,10 @@ async function bootstrap() {
         el('image-modal')?.classList.add('hidden');
         return;
       }
+      if (isPopoutPage()) {
+        window.close();
+        return;
+      }
       const openFloat = frontFileFloat();
       if (openFloat && openFloat.dataset.pinned !== '1') {
         openFloat.remove();
@@ -5982,7 +6113,40 @@ async function bootstrap() {
     return;
   }
 
+  if (isPopoutPage()) {
+    await startPopout();
+    return;
+  }
+
   await loadInitialWorkspaceContent();
+}
+
+async function startPopout() {
+  const params = new URLSearchParams(window.location.search);
+  const kind = params.get('popout');
+  if (kind === 'file') {
+    const filePath = params.get('path') || '';
+    document.title = filePath.split(/[\\/]/).pop() || 'Preview';
+    const win = createFileFloat();
+    await loadFileIntoWindow(win, filePath, params.get('base') || '');
+    if (win?._info?.filename) document.title = win._info.filename;
+    return;
+  }
+  if (kind !== 'tools') return;
+  document.title = 'Tools';
+  state.mode = 'sessions';
+  state.flavor = params.get('flavor') || state.flavor;
+  state.activeConvId = params.get('conv') || '';
+  state.activeCliToolTab = params.get('tab') || 'btw';
+  if (!state.activeConvId) return;
+  const res = await apiFetch(`/api/conversations/${encodeURIComponent(state.activeConvId)}/view?flavor=${encodeURIComponent(state.flavor)}`);
+  if (!res.ok) return;
+  const data = await res.json();
+  state.currentViewData = data;
+  state.currentBaseDir = data.baseDir || '';
+  document.title = `Tools · /${state.activeCliToolTab}`;
+  renderCliToolsDrawer();
+  connectSSE({ convId: state.activeConvId });
 }
 
 bootstrap();

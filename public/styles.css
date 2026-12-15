@@ -2565,6 +2565,43 @@ mark.find-hit.current {
   pointer-events: none;
 }
 
+html.is-popout,
+html.is-popout body {
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+html.is-popout .app-shell {
+  display: none !important;
+}
+
+html.is-popout #float-layer {
+  position: fixed;
+  inset: 0;
+}
+
+html.is-popout #float-layer .float-window,
+html.is-popout #cli-tools-drawer.float-window {
+  position: absolute !important;
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: none !important;
+  max-height: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+html.is-popout [data-float-sidebar],
+html.is-popout [data-float-pin],
+html.is-popout .open-sidebar-pill {
+  display: none !important;
+}
+
 .float-window {
   position: fixed;
   display: flex;
@@ -2572,8 +2609,6 @@ mark.find-hit.current {
   pointer-events: auto;
   min-width: 320px;
   min-height: 200px;
-  max-width: calc(100vw - 16px);
-  max-height: calc(100vh - 16px);
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: 12px;

@@ -22,7 +22,7 @@ import {
   stripAnsi,
 } from '../server/custom-preview.mjs';
 import { PreviewAuthManager } from '../server/auth.mjs';
-import { classifyFile, hookPhaseIsRunning, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, resolveWebPreviewFile, sessionActivityUpdatedAt, startStandaloneServer } from '../server/app.mjs';
+import { appWindowLaunchArgs, classifyFile, hookPhaseIsRunning, isPopoutLaunchUrl, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, resolveWebPreviewFile, sessionActivityUpdatedAt, startStandaloneServer } from '../server/app.mjs';
 import { expandTableLineBreaks, formatMarkdownTable, mathPlaceholdersToSource, stripFontMarkup, tocFoldVisibility, tocItemHasChildren } from '../public/js/markdown.js';
 import {
   buildPickerLaunch,
@@ -990,6 +990,20 @@ test('buildNormalizedView extracts live update_steps checklist and marks in-flig
   const viewNext = buildNormalizedView(steps);
   assert.equal(viewNext.turns[0].planSteps.doneCount, 1);
   assert.equal(viewNext.turns[0].planSteps.activeTitle, 'Pack & push tag');
+});
+
+test('a file or tools popout can be launched as its own app window', () => {
+  const fileUrl = 'http://127.0.0.1:19420/?popout=file&path=E%3A%5Cnotes%5Cpage.html';
+  assert.equal(isPopoutLaunchUrl(fileUrl, '127.0.0.1:19420'), true);
+  assert.equal(isPopoutLaunchUrl('http://127.0.0.1:19420/?conv=abc', '127.0.0.1:19420'), false);
+  assert.equal(isPopoutLaunchUrl('https://127.0.0.1:19420/?popout=tools', '127.0.0.1:19420'), false);
+  assert.equal(isPopoutLaunchUrl(fileUrl, 'evil.example'), false);
+  assert.deepEqual(appWindowLaunchArgs(fileUrl, { x: 120, y: 80, width: 960, height: 860 }), [
+    `--app=${fileUrl}`,
+    '--new-window',
+    '--window-size=960,860',
+    '--window-position=120,80',
+  ]);
 });
 
 test('session activity time stays on the transcript stamp', () => {
