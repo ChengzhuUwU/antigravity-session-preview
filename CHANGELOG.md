@@ -4,6 +4,25 @@ All notable changes to **Antigravity Session Preview (`agy-session-preview`)** w
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-15
+
+### Added
+- **Earlier turns stay reachable**: A long conversation no longer drops its opening turns. The reading column keeps the latest 35 turns and lists everything older as collapsed sections at the top (`Earlier turns 1–35`, `36–70`, …). Each section expands and collapses in place, and its turns are mounted only while it is open, so the page stays fast. The Outline lists the same sections; expanding one shows its turns and headings inside it.
+- **HTML page preview**: `.html`, `.htm`, and `.xhtml` files render in place through a sandboxed frame served from their own folder, so scripts, styles, and relative assets work while files outside that folder stay blocked. An `Open in default browser` button sits in the document ribbon, side preview, and link popup.
+- **Tools and file previews in their own window**: Choosing a tool or opening a file preview opens a separate browser or app window that can be moved and resized. The size is remembered for that window, and the server launches an app window when the browser blocks the popup.
+- **Session Rendered / Source switch**: The Rendered / Source toggle now also covers transcripts, including thinking blocks, plan cards, and final replies. The Outline follows the source headings, and switching keeps the passage at the center of the viewport.
+
+### Changed
+- **History keeps its order**: Turns are placed by transcript position, so expanding an older section inserts it before the newer turns instead of appending it to the bottom. Collapsing a section keeps its header where you were reading.
+- **Live updates do not move the reading position**: While you are scrolled up, a new reply no longer pushes the turn you are reading into a hidden window. The boundary rolls only while you are at the bottom, or once a whole extra batch has arrived, so a long-running session cannot grow the page without limit.
+- **Find in page** mounts only the hidden sections that actually contain the query.
+- **Collapse all / Expand all move to the top toolbar**, immediately left of Tools, so they stay visible while scrolling.
+- **Tables: Fit**: Long cells now wrap and show their full contents without a `Show more` button.
+- **Copy table / Copy plain**: Both use `<br>` for line breaks inside a cell. `Copy plain` also removes inline code delimiters, bold, italics, and strikethrough while keeping the text, formulas, and lists.
+
+### Fixed
+- **Sidebar activity time**: A status hook or Stop event no longer overwrites a session's last activity time, so opening an idle session does not reorder the sidebar.
+
 ## [0.4.7] - 2026-12-13
 
 ### Added

@@ -1,7 +1,7 @@
 # HANDOFF — Antigravity Session Preview (`agy-session-preview`)
 
-> **Last Updated**: 2026-12-13
-> **Current Version**: `v0.4.7`
+> **Last Updated**: 2026-12-15
+> **Current Version**: `v0.4.8`
 > **Repository**: `E:\OpenSources2\agy_plugin\antigravity-markdown-preview`
 > **Remote**: `git@github.com:ChengzhuUwU/antigravity-session-preview.git` (`https://github.com/ChengzhuUwU/antigravity-session-preview`)
 
@@ -25,6 +25,7 @@ This document provides complete architectural context, user UX contracts, platfo
 
 | Date | Tag / Version | Commit | Highlights |
 |---|---|---|---|
+| 2026-12-15 | `v0.4.8` | `v0.4.8` | Long sessions keep every turn reachable through collapsed history sections that sync with the Outline; HTML pages preview in place and open in a default browser; Tools and link previews open in their own resizable windows; the Rendered / Source switch covers transcripts and Collapse all / Expand all sit in the top toolbar; fitted table cells show in full, and Copy table / Copy plain use `<br>`; the sidebar keeps each session's transcript activity time |
 | 2026-12-13 | `v0.4.7` | `v0.4.7` | Heading folds with Collapse all / Expand all; code and Markdown table copy (cell breaks are real newlines continued with `\`); Tools and hyperlink windows move, resize, and pin, and several pinned previews can stay open; Tools sits left of Preferences; `/btw` scroll and the latest card stay stable; a pasted `@file` shows its path and resolves relative images |
 | 2026-12-10 | `v0.4.6` | `v0.4.6` | `/btw` and hyperlink popups are resizable; project folders can be dragged and a project with a new root session returns to the top; live runs stay visible while thinking or executing; finished subagents stay read; `/btw` forks stay out of the project list |
 | 2026-12-07 | `v0.4.5` | `v0.4.5` | Tools open in a popup attached to the button; Outline width is draggable; short tables fill the pane; Docs / Clips shows the file path; narrow Mermaid stays nearer its natural size; new sessions and isolated subagents stay in the right sidebar place; table code and file links no longer break their cells |
@@ -108,7 +109,7 @@ flowchart LR
   - [public/js/i18n.js](public/js/i18n.js#L1-L416) — Bilingual dictionary (`en` default, `zh` Simplified Chinese) + `getLang()`, `setLang()`, `t()`, `applyStaticI18n()`.
   - [public/js/markdown.js](public/js/markdown.js#L261-L497) — Block-memoized `Marked` + `KaTeX` + CJK bold fix + GitHub/Obsidian Alerts (`[!NOTE]`..`[!CAUTION]`) + expandable wide tables (`Tables: Expand`, `max-width: 30vw` per column).
   - [public/js/markdown.js](public/js/markdown.js#L499-L760) — Mermaid v12 + ELK orthogonal layout (`layout: 'elk'`), `roundOrthogonalSvgPath()`, `polishMermaidSvgToGptStyle()`, `bindPanZoomViewport()`, and `.svg` vector export.
-  - [public/js/transcript-view.js](public/js/transcript-view.js#L583-L995) — `TranscriptRenderer` (signature-diffed DOM updates, auto-collapsed `Execution process`, inline subagent cards, and `/btw` · `/context` · `/usage` drawer rendering).
+  - [public/js/transcript-view.js](public/js/transcript-view.js#L583-L995) — `TranscriptRenderer` (signature-diffed DOM updates, collapsed `turn-section-header` history segments that mount on demand, Rendered/Source transcript rendering, auto-collapsed `Execution process`, inline subagent cards, and `/btw` · `/context` · `/usage` drawer rendering).
   - [public/js/app.js](public/js/app.js#L78-L235) — `renderPrefsMenu()`, `applyAppearance()`, `applyLanguage()`, SSE live sync, project-grouped sidebar, `Docs / Clips` hover preview + drag-reorder + inline rename, floating hyperlink windows (move, resize, pin; several pinned at once), and split side preview (`#side-preview-pane`).
   - [public/styles.css](public/styles.css) — `2 × 8` theme tokens (`html[data-theme="light|dark"][data-palette="..."]`), layout flexbox hierarchy, callouts, tables, and pan/zoom canvases.
 - **Tests**:
@@ -127,7 +128,7 @@ When modifying the UI or docs, strictly preserve these explicit user design deci
    - Default UI language MUST remain **English (`'en'`)**, with complete real-time parity when toggled to **Simplified Chinese (`'zh'`)**.
 3. **Top-Right `Outline` & Always-Collapsed Execution**:
    - Keep `Outline` (`#toc-toggle-btn`) at the **far top-right** of the topbar.
-   - **Do NOT add a global Expand all / Collapse all for Execution process**. Intermediate reasoning chains and tool calls stay folded inside per-turn `Execution process` cards by default (and auto-collapse when an active turn completes). Heading sections are separate: the Outline and the preview each have a split `Collapse all` / `Expand all` bar, and each heading can fold its own subsection.
+   - **Do NOT add a global Expand all / Collapse all for Execution process**. Intermediate reasoning chains and tool calls stay folded inside per-turn `Execution process` cards by default (and auto-collapse when an active turn completes). Heading sections are separate: each heading can fold its own subsection. `Collapse all` / `Expand all` is one split control on the top toolbar, immediately left of Tools, and the same control again in the Outline.
    - If a final assistant message or Docs/Clips body has no `#`–`######` heading, the Outline still shows one lead-word jump target. Existing headings win, and `h4`–`h6` appear clamped to level 3.
    - Subagents in the left `Sessions` tree stay collapsed by default (`▸ N subagents`), while remaining accessible inside the session view (`Subagents invoked in this session` + `Open Subagent` / `← Parent`).
 4. **Open Session at Latest User Input**:
@@ -149,8 +150,16 @@ When modifying the UI or docs, strictly preserve these explicit user design deci
    - The first roster may follow recent activity. After that, project folders and the sessions inside them do not reshuffle when messages arrive.
    - A newly seen project is inserted at the top. A new session in an existing project is inserted at the top of that project (newest first). Already listed sessions keep their order. `Unassigned` stays last. Pinned sessions keep star order. Opening the window again may take a fresh activity order.
 9. **Markdown Source View Keeps the Centered Passage**:
-   - Markdown in the main Docs view, the right file pane, and the popup offers `Rendered` / `Source` (`预览` / `源文`). The choice is remembered.
+   - Markdown in the main Docs view, the session reading column, the right file pane, and the popup offers `Rendered` / `Source` (`预览` / `源码`). The choice is remembered.
    - Switching views scrolls so the text that was at the center of the viewport stays at the center.
+   - The Outline follows the source headings, including headings inside thinking blocks and plan cards.
+10. **Table Copy**:
+   - `Copy table` and `Copy plain` use `<br>` for cell breaks and one Markdown line per row. `Copy plain` removes text styling and inline code delimiters, keeping the contents, formulas, and list markers. Older multi-line rows remain readable.
+11. **Long Sessions Never Hide Their Opening Turns**:
+   - The reading column mounts the latest 35 turns. Everything older sits in `turn-section-header` segments at the top (`Earlier turns 1–35`, `36–70`, …). A segment is collapsed by default and its turns are mounted only while it is open, so the DOM stays small.
+   - Expanding inserts the older turns **before** the newer ones, in transcript order. Never append them to the bottom and never drop them.
+   - The Outline shows the same segments. Expanding one lists its turns and headings inside it; clicking `Latest turns` scrolls to the newest batch.
+   - While the reader is scrolled up, live updates must not move the boundary or the viewport. Collapsing keeps the segment header where it was on screen. The exception is a whole extra batch: once 35 newer turns have piled up, the boundary rolls forward so the mounted DOM cannot grow without limit.
 
 ---
 
@@ -222,5 +231,5 @@ agy plugin validate --strict "dist\agy-session-preview.zip"
    - Allow `Ctrl+K` in-page search to match text inside rendered Mermaid `<svg>` labels and pan/zoom the inline canvas to the matched node.
 5. **Per-Column Width for `Tables: Fit`** — implemented in `public/js/table-layout.js`:
    - **Keep**: `Tables: Expand` stays natural width with a **single-column cap of `30vw`**. Do not revert that cap, and do not run the Fit optimizer while a table is expanded.
-   - **Fit**: each column is sized inside the reading pane. A long cell wraps instead of setting the column. Leftover pane width first goes to columns that are still wrapping, not to columns that already fit. If every cell already fits and the columns still add up short of the pane, the whole table grows so it fills the reading width. A cell that still wraps past five lines gets `展开` / `收起`. The longest unbreakable token can force a column only up to about four CJK widths; longer tokens may break.
+   - **Fit**: each column is sized inside the reading pane. Long cells wrap and show all lines, with no fold button. Leftover pane width first goes to columns that are still wrapping, not to columns that already fit. If every cell already fits and the columns still add up short of the pane, the whole table grows so it fills the reading width. The longest unbreakable token can force a column only up to about four CJK widths; longer tokens may break.
    - **Do not restore** the 2026-11-27 score (`coverage - 1.15 * waste - 0.2 * extra lines past 2`). That pass made Fit look worse than a full-width table on `EXPERIMENT_REPORT.md`.
