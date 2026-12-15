@@ -76,26 +76,69 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function markdownTableCell(value) {
-  const lines = String(value ?? '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\u2028/g, '\n')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .split('\n')
-    .map((line) => line.replace(/\|/g, '\\|').trim());
-  while (lines.length > 1 && lines[0] === '') lines.shift();
-  while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-  return lines.join(' \\\n');
+// Match code and math in one pass so neither can swallow the other's placeholders.
+const TABLE_LITERALS = new RegExp([
+  /(?<![\\`])(`+)(?!`)(.+?)(?<!`)\1(?!`)/,
+  /<code\b[^>]*>(.*?)<\/code>/,
+  /\$\$.+?\$\$|\\\[.+?\\\]|\\\(.+?\\\)/,
+  /(?<![\\$])\$(?![\s$])(?:\\.|[^\\$\n])+?(?<!\s)\$(?![\w$])/,
+].map((pattern) => pattern.source).join('|'), 'gi');
+
+/** Remove text styling while preserving literal code contents, formulas and list markers. */
+export function stripFontMarkup(markdown) {
+  const stash = [];
+  const text = String(markdown ?? '').replace(TABLE_LITERALS, (match, ticks, code, htmlCode) => {
+    const index = stash.push(code ?? htmlCode ?? match) - 1;
+    return `\uE000${index}\uE001`;
+  });
+  return text.split('\n').map(stripEmphasisMarks).join('\n')
+    .replace(/\uE000(\d+)\uE001/g, (match, index) => stash[Number(index)] ?? match);
 }
 
-function isTableContinuation(line) {
-  return /^\s*\|/.test(line) && /(?<!\\)\\[ \t]*$/.test(line);
+function stripEmphasisMarks(text) {
+  let cur = String(text ?? '');
+  let prev = '';
+  while (cur !== prev) {
+    prev = cur;
+    cur = cur
+      .replace(/<\/?(?:strong|b|em|i|u|mark|del|s|strike|font)\b[^>]*>/gi, '')
+      .replace(/(?<!\*)\*\*\*(?!\s)([\s\S]+?)(?<!\s)\*\*\*(?!\*)/g, '$1')
+      .replace(/(?<![\w\\])___(?!\s)([\s\S]+?)(?<!\s)___(?![\w])/g, '$1')
+      .replace(/(?<!\*)\*\*(?!\s)([\s\S]+?)(?<!\s)\*\*(?!\*)/g, '$1')
+      .replace(/(?<![\w\\])__(?!\s)([\s\S]+?)(?<!\s)__(?![\w])/g, '$1')
+      .replace(/(?<!~)~~(?!\s)([^~\n]+?)(?<!\s)~~(?!~)/g, '$1')
+      .replace(/(?<![\*\w])\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?!\*)/g, '$1')
+      .replace(/(?<![\w\\])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w])/g, '$1');
+  }
+  return cur;
+}
+
+function markdownTableCell(value) {
+  return String(value ?? '')
+    .replace(/\r\n?|[\n\u2028\u2029]|<br\s*\/?>/gi, '<br>')
+    .replace(/\|/g, '\\|')
+    .trim();
+}
+
+function endsWithUnescapedPipe(line) {
+  const text = String(line);
+  let i = text.length - 1;
+  while (i >= 0 && (text[i] === ' ' || text[i] === '\t')) i -= 1;
+  if (i < 0 || text[i] !== '|') return false;
+  let slashes = 0;
+  for (let j = i - 1; j >= 0 && text[j] === '\\'; j -= 1) slashes += 1;
+  return slashes % 2 === 0;
+}
+
+function tableRowIsOpen(line) {
+  return /^\s*\|/.test(line) && !endsWithUnescapedPipe(line);
 }
 
 /**
- * A `\` at the end of a table row continues that row on the next line.
- * The join becomes a line separator (U+2028) so the table stays one row
- * and the cell still breaks visually.
+ * A table cell may continue on the next physical line. Join those lines with
+ * U+2028 so the row stays one row and the break still shows in the cell.
+ * A finished row ends with `|`, and the next row starts with `|`, so neither
+ * is pulled into the cell. A leftover trailing `\` from older copies is removed.
  */
 export function expandTableLineBreaks(markdown) {
   const lines = String(markdown ?? '').replace(/\r\n/g, '\n').split('\n');
@@ -113,9 +156,12 @@ export function expandTableLineBreaks(markdown) {
       out.push(line);
       continue;
     }
-    if (out.length && isTableContinuation(out[out.length - 1])) {
-      const prev = out.pop().replace(/\\[ \t]*$/, '');
-      out.push(`${prev}\u2028${line.replace(/^\s+/, '')}`);
+    const prev = out.length ? out[out.length - 1] : '';
+    if (prev && tableRowIsOpen(prev) && !/^\s*\|/.test(line)) {
+      const hadSlash = /(?<!\\)\\[ \t]*$/.test(prev);
+      const kept = prev.replace(/(?<!\\)\\[ \t]*$/, '').trimEnd();
+      const next = hadSlash ? line.replace(/^\s+/, '') : line;
+      out[out.length - 1] = `${kept}\u2028${next}`;
       continue;
     }
     out.push(line);
@@ -130,7 +176,7 @@ function markdownAlignMark(align) {
   return '---';
 }
 
-/** GFM table: escaped pipes, one line per row, and alignment marks. */
+/** GFM table: one line per row, with <br> for breaks inside a cell. */
 export function formatMarkdownTable(header, rows, align = []) {
   const head = (header || []).map(markdownTableCell);
   const body = (rows || []).map((row) => (row || []).map(markdownTableCell));
@@ -383,26 +429,19 @@ function mathPlaceholderPattern() {
 }
 
 /** Turn protected math markers back into `$...$` / `$$...$$` source. */
-export function mathPlaceholdersToSource(text, mathTokens) {
+export function mathPlaceholdersToSource(text, mathTokens, encode = String) {
   return String(text ?? '').replace(mathPlaceholderPattern(), (_, kind, idxStr) => {
     const token = mathTokens?.[Number(idxStr)];
     if (!token) return '';
-    const expr = String(token.expr || '');
-    return kind === 'BLOCK' ? `$$\n${expr}\n$$` : `$${expr}$`;
+    const expr = encode(token.expr || '');
+    return kind === 'BLOCK' ? `$$${expr}$$` : `$${expr}$`;
   });
 }
 
 function restoreMath(html, mathTokens) {
   if (!mathTokens.length) return html;
   let out = html.replace(/(<textarea\b[^>]*\bmd-copy-source\b[^>]*>)([\s\S]*?)(<\/textarea>)/g, (_, open, body, close) => {
-    const source = body.replace(mathPlaceholderPattern(), (__, kind, idxStr) => {
-      const token = mathTokens[Number(idxStr)];
-      if (!token) return '';
-      const expr = String(token.expr || '');
-      const latex = kind === 'BLOCK' ? `$$\n${expr}\n$$` : `$${expr}$`;
-      return escapeHtml(latex);
-    });
-    return open + source + close;
+    return open + mathPlaceholdersToSource(body, mathTokens, escapeHtml) + close;
   });
   out = out.replace(/<p>\s*(\uE000MATH_BLOCK_\d+\uE001)\s*<\/p>/g, '$1');
   out = out.replace(mathPlaceholderPattern(), (_, kind, idxStr) => {
@@ -596,7 +635,7 @@ function createMarkedForBase(baseDir = '') {
       const expandBtn = colCount >= 3
         ? `<button type="button" class="code-mini-btn" data-action="toggle-table-expand" title="${escapeHtml(t('tableExpandTip'))}">${escapeHtml(t('tableExpandBtn'))}</button>`
         : '';
-      const tableBar = `<div class="table-card-header"><span>${escapeHtml(t('tableMeta', { cols: colCount, rows: rowCount }))}</span><div class="code-card-actions"><button type="button" class="code-mini-btn" data-action="copy-table" title="${escapeHtml(t('copyTableTip'))}">${escapeHtml(t('copyTableBtn'))}</button>${expandBtn}</div></div>`;
+      const tableBar = `<div class="table-card-header"><span>${escapeHtml(t('tableMeta', { cols: colCount, rows: rowCount }))}</span><div class="code-card-actions"><button type="button" class="code-mini-btn" data-action="copy-table" title="${escapeHtml(t('copyTableTip'))}">${escapeHtml(t('copyTableBtn'))}</button><button type="button" class="code-mini-btn" data-action="copy-table-plain" title="${escapeHtml(t('copyTablePlainTip'))}">${escapeHtml(t('copyTablePlainBtn'))}</button>${expandBtn}</div></div>`;
       return `<div class="table-card">${tableBar}<textarea class="md-copy-source" hidden readonly>${escapeHtml(markdown)}</textarea><div class="table-wrap"><table>${headerHtml}<tbody>${rowsHtml}</tbody></table></div></div>`;
     },
     blockquote(token) {
@@ -1587,10 +1626,11 @@ export function attachCodeCardInteractions(root, { onOpenLocalLink, onOpenConver
     if (!btn) return;
     const action = btn.dataset.action;
 
-    if (action === 'copy-table') {
+    if (action === 'copy-table' || action === 'copy-table-plain') {
       const tableCard = btn.closest('.table-card');
       const source = tableCard?.querySelector('.md-copy-source');
-      const text = source ? source.value : '';
+      let text = source ? source.value : '';
+      if (action === 'copy-table-plain') text = stripFontMarkup(text);
       await copyControlText(btn, text);
       return;
     }

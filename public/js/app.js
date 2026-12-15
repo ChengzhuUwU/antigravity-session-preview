@@ -3172,7 +3172,7 @@ function populatePreviewBodyNow(bodyEl, info, codeViewId) {
         </div>
       </div>
       <div data-csv-table-pane class="assistant-markdown">
-        <div class="table-card expanded"><div class="table-card-header"><span>${escapeHtml(t('csvMeta', { rows: Math.max(0, allRows.length - 1), cols: header.length }))}</span><div class="code-card-actions"><button type="button" class="code-mini-btn" data-action="copy-table" title="${escapeHtml(t('copyTableTip'))}">${escapeHtml(t('copyTableBtn'))}</button></div></div><textarea class="md-copy-source" hidden readonly>${escapeHtml(tableMarkdown)}</textarea><div class="table-wrap"><table>${theadHtml}<tbody>${tbodyHtml}</tbody></table></div></div>
+        <div class="table-card expanded"><div class="table-card-header"><span>${escapeHtml(t('csvMeta', { rows: Math.max(0, allRows.length - 1), cols: header.length }))}</span><div class="code-card-actions"><button type="button" class="code-mini-btn" data-action="copy-table" title="${escapeHtml(t('copyTableTip'))}">${escapeHtml(t('copyTableBtn'))}</button><button type="button" class="code-mini-btn" data-action="copy-table-plain" title="${escapeHtml(t('copyTablePlainTip'))}">${escapeHtml(t('copyTablePlainBtn'))}</button></div></div><textarea class="md-copy-source" hidden readonly>${escapeHtml(tableMarkdown)}</textarea><div class="table-wrap"><table>${theadHtml}<tbody>${tbodyHtml}</tbody></table></div></div>
       </div>
       <div data-csv-raw-pane class="hidden">${renderCodeWithLineNumbers(info.content || '', 'plaintext', null, codeViewId)}</div>
     </div>`;

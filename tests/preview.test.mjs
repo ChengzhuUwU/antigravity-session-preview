@@ -23,7 +23,7 @@ import {
 } from '../server/custom-preview.mjs';
 import { PreviewAuthManager } from '../server/auth.mjs';
 import { classifyFile, hookPhaseIsRunning, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, sessionActivityUpdatedAt, startStandaloneServer } from '../server/app.mjs';
-import { expandTableLineBreaks, formatMarkdownTable, mathPlaceholdersToSource, tocFoldVisibility, tocItemHasChildren } from '../public/js/markdown.js';
+import { expandTableLineBreaks, formatMarkdownTable, mathPlaceholdersToSource, stripFontMarkup, tocFoldVisibility, tocItemHasChildren } from '../public/js/markdown.js';
 import {
   buildPickerLaunch,
   cleanPickedPath,
@@ -308,28 +308,50 @@ test('a pasted @file path binds that source file and resolves encoded relative i
   }
 });
 
-test('formatMarkdownTable escapes pipes and keeps alignment', () => {
+test('table copy keeps one line per row, escapes pipes and preserves alignment', () => {
   const md = formatMarkdownTable(
-    ['Name', 'Note'],
-    [['a|b', 'line\n2'], ['', 'right']],
+    ['Name', 'Note<br/>details'],
+    [['a|b', 'line\n2'], ['', 'a\r\nb\u2028c'], ['C:\\docs\\', '<br>one<br><BR />two<br>']],
     [null, 'right'],
   );
   assert.equal(md, [
-    '| Name | Note |',
+    '| Name | Note<br>details |',
     '| --- | ---: |',
-    '| a\\|b | line \\',
-    '2 |',
-    '|  | right |',
+    '| a\\|b | line<br>2 |',
+    '|  | a<br>b<br>c |',
+    '| C:\\docs\\ | <br>one<br><br>two<br> |',
   ].join('\n'));
+  assert.equal(expandTableLineBreaks(md), md);
+  assert.equal(expandTableLineBreaks('| a | line\n2 |'), `| a | line\u20282 |`);
+  const legacy = '| a | line \\\n2 |';
+  assert.equal(expandTableLineBreaks(legacy), `| a | line\u20282 |`);
   assert.equal(
-    expandTableLineBreaks(md),
-    [
-      '| Name | Note |',
-      '| --- | ---: |',
-      `| a\\|b | line \u20282 |`,
-      '|  | right |',
-    ].join('\n'),
+    expandTableLineBreaks('| a | b |\n| c | d |\nhello'),
+    '| a | b |\n| c | d |\nhello',
   );
+  assert.equal(
+    expandTableLineBreaks('| a | b\n| c | d'),
+    '| a | b\n| c | d',
+  );
+});
+
+test('plain table copy removes styling and code delimiters but keeps breaks, literal content, formulas and lists', () => {
+  const source = [
+    '| **网络输入** | 公式 |',
+    '| --- | --- |',
+    '| - **加粗**<br>- *斜体* ~~删除~~ | $x_i^*$ `phase_t` _em_ keep_under |',
+    '| 1. __标题__<br>2. **`a\\|b`** | <em>标签</em><br><code>foo_bar</code> |',
+    '| `*.js`<br>`*.ts` | ``a`b`` |',
+    '| $5 | `total`<br>**count** $6 |',
+  ].join('\n');
+  assert.equal(stripFontMarkup(source), [
+    '| 网络输入 | 公式 |',
+    '| --- | --- |',
+    '| - 加粗<br>- 斜体 删除 | $x_i^*$ phase_t em keep_under |',
+    '| 1. 标题<br>2. a\\|b | 标签<br>foo_bar |',
+    '| *.js<br>*.ts | a`b |',
+    '| $5 | total<br>count $6 |',
+  ].join('\n'));
 });
 
 test('copied table math stays as latex source instead of rendered markup', () => {
@@ -338,6 +360,10 @@ test('copied table math stays as latex source instead of rendered markup', () =>
   assert.equal(
     mathPlaceholdersToSource(cell, [{ display: false, expr: 'V^\\pi(s_t)' }]),
     'value $V^\\pi(s_t)$ tail',
+  );
+  assert.equal(
+    mathPlaceholdersToSource('| a<br>\uE000MATH_BLOCK_0\uE001 |', [{ display: true, expr: 'x_i^2' }]),
+    '| a<br>$$x_i^2$$ |',
   );
 });
 
