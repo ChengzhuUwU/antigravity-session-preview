@@ -2392,6 +2392,29 @@ async function browseFolderInPreview(folderPath, selectFile = '', targetMode = '
   }
 }
 
+function isHtmlFilePath(filePath) {
+  const clean = String(filePath || '').split(/[?#]/)[0];
+  return /\.(html?|xhtml)$/i.test(clean);
+}
+
+async function openInDefaultBrowser(rawPath, baseDir = '') {
+  const effectivePath = (rawPath || '').trim();
+  if (!effectivePath) return;
+  try {
+    const res = await apiFetch('/api/open-in-browser', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: effectivePath, base: baseDir || state.currentBaseDir || '' }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      showToast(t('openFolderErr', { error: err.error || `HTTP ${res.status}` }), true);
+    }
+  } catch (err) {
+    showToast(t('openFolderErr', { error: err.message }), true);
+  }
+}
+
 async function revealInFolder(rawPath, baseDir = '', triggerBtn = null) {
   const effectivePath = (rawPath || '').trim() || (baseDir || '').trim() || state.currentBaseDir || '';
   if (!effectivePath) return;
@@ -3054,6 +3077,11 @@ function populatePreviewBody(bodyEl, info, codeViewId) {
 }
 
 function populatePreviewBodyNow(bodyEl, info, codeViewId) {
+  if (info.kind === 'html' && info.webUrl) {
+    bodyEl.innerHTML = `<iframe class="html-page-frame" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads" referrerpolicy="no-referrer" src="${escapeHtml(info.webUrl)}" title="${escapeHtml(info.filename || 'HTML')}"></iframe>`;
+    return;
+  }
+
   if (info.kind === 'image') {
     bodyEl.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:12px;">
       <img src="${escapeHtml(info.rawUrl)}" alt="${escapeHtml(info.filename)}" class="md-image" data-zoomable="true" style="max-height:74vh;">
@@ -3287,6 +3315,30 @@ function renderCustomPreview(doc) {
   });
   column.appendChild(baseBanner);
 
+  if (isHtmlFilePath(doc.filePath)) {
+    const browserBtn = document.createElement('button');
+    browserBtn.type = 'button';
+    browserBtn.className = 'code-mini-btn';
+    browserBtn.textContent = t('openBrowserBtn');
+    browserBtn.title = t('openBrowserTip');
+    browserBtn.addEventListener('click', () => openInDefaultBrowser(doc.filePath, state.currentBaseDir));
+    baseBanner.querySelector('.doc-ribbon-controls')?.appendChild(browserBtn);
+    const frameHost = document.createElement('div');
+    frameHost.className = 'html-doc-host';
+    column.appendChild(frameHost);
+    frameHost.innerHTML = `<div style="color:var(--text-faint);font-size:0.82rem;">${escapeHtml(t('loadingPreview'))}</div>`;
+    const docId = doc.id;
+    fetchFileInfo(doc.filePath, state.currentBaseDir).then((info) => {
+      if (state.currentCustomDoc?.id !== docId) return;
+      populatePreviewBody(frameHost, info, 'doc-html');
+    }).catch((err) => {
+      if (state.currentCustomDoc?.id !== docId) return;
+      frameHost.innerHTML = `<div class="notice-banner error">${escapeHtml(err.message)}</div>`;
+    });
+    renderToc([]);
+    return;
+  }
+
   if ((doc.parsed?.mode === 'media' || doc.parsed?.mode === 'csv') && doc.filePath) {
     const mediaStage = document.createElement('div');
     column.appendChild(mediaStage);
@@ -3402,6 +3454,7 @@ function fileFloatMarkup() {
       <div class="side-preview-actions">
         <button type="button" class="open-sidebar-pill" data-float-sidebar data-i18n="openInSidebar">Open in sidebar</button>
         <div class="prefs-seg-group hidden" data-md-view-toggle="popup" data-float-md-view></div>
+        <button type="button" class="code-mini-btn hidden" data-float-browser data-i18n="openBrowserBtn" data-i18n-title="openBrowserTip" title="${escapeHtml(t('openBrowserTip'))}">${escapeHtml(t('openBrowserBtn'))}</button>
         <button type="button" class="code-mini-btn" data-float-reveal data-i18n="openFolderBtn" data-i18n-title="openFolderTip" title="Reveal file in system file manager">📂 Folder</button>
         <button type="button" class="code-mini-btn hidden" data-float-wrap data-i18n="wrapBtn">Wrap</button>
         <button type="button" class="code-mini-btn" data-float-copy data-i18n="copyBtn">Copy</button>
@@ -3511,6 +3564,7 @@ async function loadFileIntoWindow(win, rawHref, baseDir = '') {
   if (titleEl) titleEl.textContent = String(rawHref || '').split(/[\\/]/).pop() || t('loadingPreview');
   if (pathEl) pathEl.textContent = rawHref || '';
   body.innerHTML = `<div style="color:var(--text-faint);font-size:0.82rem;">${escapeHtml(t('loadingPreview'))}</div>`;
+  win.querySelector('[data-float-browser]')?.classList.add('hidden');
   try {
     const info = await fetchFileInfo(rawHref, baseDir);
     if (win.dataset.reqId !== String(reqId)) return;
@@ -3518,7 +3572,9 @@ async function loadFileIntoWindow(win, rawHref, baseDir = '') {
     state.popupCurrent = win._info;
     if (titleEl) titleEl.textContent = info.filename;
     if (pathEl) pathEl.textContent = info.path + (info.hash ? `#${info.hash}` : '');
-    const isBinaryViewer = ['pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio', 'image'].includes(info.kind);
+    const isHtml = info.kind === 'html';
+    const isBinaryViewer = isHtml || ['pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio', 'image'].includes(info.kind);
+    win.querySelector('[data-float-browser]')?.classList.toggle('hidden', !isHtml);
     win.querySelector('[data-float-wrap]')?.classList.toggle('hidden', info.kind !== 'code');
     win.querySelector('[data-float-copy]')?.classList.toggle('hidden', isBinaryViewer);
     populatePreviewBody(body, info, `float-code-${win.dataset.floatId}`);
@@ -3676,6 +3732,12 @@ function initFloatWindows() {
       openInSidePreview(href, info.baseDir);
       return;
     }
+    if (e.target.closest('[data-float-browser]')) {
+      const info = win._info;
+      const targetPath = info?.path || info?.rawHref || '';
+      if (targetPath) openInDefaultBrowser(targetPath, info?.baseDir || state.currentBaseDir);
+      return;
+    }
     if (e.target.closest('[data-float-reveal]')) {
       const info = win._info;
       const targetPath = info?.path || info?.rawHref || win.querySelector('[data-float-path]')?.textContent || '';
@@ -3732,6 +3794,7 @@ async function openInSidePreview(rawHref, baseDir = '', { pushHistory = true } =
   state.sideCurrent = { rawHref, baseDir: baseDir || state.currentBaseDir || '' };
   el('side-preview-title').textContent = rawHref.split(/[\\/]/).pop() || t('loadingPreview');
   el('side-preview-path').textContent = rawHref;
+  el('side-browser-btn')?.classList.add('hidden');
   body.innerHTML = `<div style="color:var(--text-faint);font-size:0.82rem;">${escapeHtml(t('loadingPreview'))}</div>`;
 
   try {
@@ -3749,9 +3812,11 @@ async function openInSidePreview(rawHref, baseDir = '', { pushHistory = true } =
     el('side-preview-path').textContent = info.path;
     el('side-preview-path').title = info.path;
 
+    const isHtml = info.kind === 'html';
     const promotable = ['markdown', 'pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio', 'csv'].includes(info.kind);
-    const isBinaryViewer = ['pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio', 'image'].includes(info.kind);
+    const isBinaryViewer = isHtml || ['pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio', 'image'].includes(info.kind);
     el('side-promote-btn')?.classList.toggle('hidden', !promotable);
+    el('side-browser-btn')?.classList.toggle('hidden', !isHtml);
     el('side-wrap-btn')?.classList.toggle('hidden', info.kind !== 'code');
     el('side-copy-btn')?.classList.toggle('hidden', isBinaryViewer);
 
@@ -3764,6 +3829,7 @@ async function openInSidePreview(rawHref, baseDir = '', { pushHistory = true } =
 
 function closeSidePreview() {
   state.sideReqSeq += 1;
+  el('side-browser-btn')?.classList.add('hidden');
   el('side-preview-pane')?.classList.add('hidden');
   el('side-resizer')?.classList.add('hidden');
   state.sideCurrent = null;
@@ -5342,6 +5408,10 @@ async function bootstrap() {
       const item = state.sideHistory[state.sideHistoryIdx];
       openInSidePreview(item.rawHref, item.baseDir, { pushHistory: false });
     }
+  });
+  el('side-browser-btn')?.addEventListener('click', () => {
+    const targetPath = state.sideCurrent?.path || state.sideCurrent?.rawHref || '';
+    if (targetPath) openInDefaultBrowser(targetPath, state.sideCurrent?.baseDir || state.currentBaseDir);
   });
   el('side-reveal-btn')?.addEventListener('click', (e) => {
     const targetPath = state.sideCurrent?.path || state.sideCurrent?.rawHref || el('side-preview-path')?.textContent || '';

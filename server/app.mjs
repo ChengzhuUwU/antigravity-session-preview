@@ -1,7 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, watch, writeFileSync } from 'node:fs';
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   TranscriptReader,
@@ -26,6 +27,8 @@ const PUBLIC_DIR = resolve(HERE, '..', 'public');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.xhtml': 'application/xhtml+xml; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -80,13 +83,14 @@ const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogv', '.mkv', '.a
 const AUDIO_EXTS = new Set(['.mp3', '.wav', '.flac', '.ogg', '.oga', '.m4a', '.aac', '.opus', '.weba']);
 const CSV_EXTS = new Set(['.csv', '.tsv']);
 const MARKDOWN_EXTS = new Set(['.md', '.markdown', '.mdx']);
+const HTML_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
 const TEXT_CODE_EXTS = new Set([
   '.py', '.pyi', '.ipynb', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx',
   '.c', '.cc', '.cpp', '.cxx', '.h', '.hpp', '.cu', '.cuh',
   '.rs', '.go', '.java', '.kt', '.kts', '.scala', '.cs', '.swift', '.rb', '.php', '.lua',
   '.sh', '.bash', '.zsh', '.fish', '.ps1', '.bat', '.cmd',
   '.json', '.jsonl', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf', '.properties',
-  '.xml', '.html', '.htm', '.css', '.scss', '.less', '.vue', '.svelte',
+  '.xml', '.css', '.scss', '.less', '.vue', '.svelte',
   '.sql', '.graphql', '.proto', '.cmake', '.gradle', '.dockerfile', '.makefile',
   '.txt', '.log', '.tex', '.bib', '.rst', '.gitignore', '.editorconfig',
 ]);
@@ -346,6 +350,84 @@ export function resolveSafeFilePath(rawPath, baseDir = '', { allowDirectory = fa
   return { resolvedPath: chosen, hashPart, isDirectory: false, status: 200 };
 }
 
+export function resolveWebPreviewFile(rootDir, relPath) {
+  const rel = String(relPath || '');
+  if (!rootDir || !rel || rel.includes('\0')) return { error: 'Bad web path', status: 400 };
+  const resolvedRoot = resolve(rootDir);
+  const target = resolve(resolvedRoot, rel);
+  const relToRoot = relative(resolvedRoot, target);
+  if (!relToRoot || relToRoot.startsWith('..') || isAbsolute(relToRoot)) {
+    return { error: 'Access denied', status: 403 };
+  }
+  return { filePath: target };
+}
+
+function openWithDefaultBrowser(filePath) {
+  let child;
+  if (process.platform === 'win32') {
+    const quoted = filePath.replace(/"/g, '""');
+    child = spawn('cmd.exe', ['/d', '/s', '/c', `start "" "${quoted}"`], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+  } else if (process.platform === 'darwin') {
+    child = spawn('open', [filePath], { detached: true, stdio: 'ignore' });
+  } else {
+    child = spawn('xdg-open', [filePath], { detached: true, stdio: 'ignore' });
+  }
+  child.unref();
+}
+
+function pipeInlineFile(req, res, filePath, { asPlainText = false } = {}) {
+  const st = statSync(filePath);
+  const totalSize = st.size;
+  const ext = extname(filePath).toLowerCase();
+  const contentType = asPlainText
+    ? 'text/plain; charset=utf-8'
+    : (MIME_TYPES[ext] || 'application/octet-stream');
+  const encodedName = encodeURIComponent(basename(filePath));
+  const baseHeaders = {
+    'Content-Type': contentType,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'no-cache',
+    'Content-Disposition': `inline; filename*=UTF-8''${encodedName}`,
+  };
+  const rangeReq = parseByteRangeHeader(req.headers.range, totalSize);
+  if (rangeReq?.invalid) {
+    res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${totalSize}` });
+    res.end();
+    return;
+  }
+  if (rangeReq) {
+    const { start, end } = rangeReq;
+    const chunkLen = end - start + 1;
+    res.writeHead(206, {
+      ...baseHeaders,
+      'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+      'Content-Length': chunkLen,
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    const stream = createReadStream(filePath, { start, end });
+    req.on('close', () => stream.destroy());
+    stream.on('error', () => { if (!res.headersSent) res.writeHead(500); res.end(); });
+    stream.pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...baseHeaders, 'Content-Length': totalSize });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = createReadStream(filePath);
+  req.on('close', () => stream.destroy());
+  stream.on('error', () => { if (!res.headersSent) res.writeHead(500); res.end(); });
+  stream.pipe(res);
+}
+
 export function classifyFile(filePath) {
   const ext = extname(filePath).toLowerCase();
   const base = basename(filePath).toLowerCase();
@@ -359,6 +441,7 @@ export function classifyFile(filePath) {
   if (VIDEO_EXTS.has(ext)) return { kind: 'video', ext, lang: '' };
   if (AUDIO_EXTS.has(ext)) return { kind: 'audio', ext, lang: '' };
   if (CSV_EXTS.has(ext)) return { kind: 'csv', ext, lang: ext === '.tsv' ? 'tsv' : 'csv' };
+  if (HTML_PAGE_EXTS.has(ext)) return { kind: 'html', ext, lang: 'html' };
   if (TEXT_CODE_EXTS.has(ext) || ['dockerfile', 'makefile', 'cmakelists.txt', 'license', 'readme'].includes(base)) {
     return { kind: 'code', ext, lang: EXT_TO_LANG[ext] || (base === 'cmakelists.txt' ? 'cmake' : 'plaintext') };
   }
@@ -617,6 +700,36 @@ export function createPreviewEngine({
     dir: customStore.persistPath ? join(dirname(customStore.persistPath), 'saved-turns') : '',
   });
   const btwNotesByConv = new Map();
+  const webCaps = new Map();
+
+  function issueWebPreviewUrl(absFilePath) {
+    const root = resolve(dirname(absFilePath));
+    const now = Date.now();
+    let cap = '';
+    for (const [key, entry] of webCaps) {
+      if (entry.expires <= now) {
+        webCaps.delete(key);
+        continue;
+      }
+      if (entry.root === root) cap = key;
+    }
+    if (!cap) {
+      cap = randomBytes(18).toString('base64url');
+      webCaps.set(cap, { root, expires: now + 6 * 60 * 60 * 1000 });
+    }
+    return `/api/web/${cap}/${encodeURIComponent(basename(absFilePath))}`;
+  }
+
+  function lookupWebPreview(pathname) {
+    const prefix = '/api/web/';
+    if (!pathname.startsWith(prefix)) return { error: 'Bad web path', status: 400 };
+    const rest = pathname.slice(prefix.length);
+    const slash = rest.indexOf('/');
+    if (slash <= 0) return { error: 'Bad web path', status: 400 };
+    const entry = webCaps.get(rest.slice(0, slash));
+    if (!entry || entry.expires < Date.now()) return { error: 'Preview expired', status: 404 };
+    return resolveWebPreviewFile(entry.root, rest.slice(slash + 1));
+  }
   let btwNotesMtimeMs = 0;
   let pinnedSessionIds = [];
   let pinnedMtimeMs = 0;
@@ -1070,7 +1183,7 @@ export function createPreviewEngine({
     }
 
     // Enforce password authentication on all remaining /api/* routes in standalone mode
-    if (pathname.startsWith('/api/') && !tokenValidator) {
+    if (pathname.startsWith('/api/') && !pathname.startsWith('/api/web/') && !tokenValidator) {
       if (!authManager.isRequestAuthenticated(req, url)) {
         return sendJson(res, 401, { error: 'Authentication required', authRequired: true });
       }
@@ -1386,8 +1499,9 @@ export function createPreviewEngine({
           lang: info.lang,
           ext: info.ext,
           rawUrl,
+          webUrl: info.kind === 'html' ? issueWebPreviewUrl(check.resolvedPath) : '',
         };
-        if (['image', 'pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio'].includes(info.kind)) {
+        if (['image', 'pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio', 'html'].includes(info.kind)) {
           return sendJson(res, 200, result);
         }
         if (st.size <= 2 * 1024 * 1024) {
@@ -1461,6 +1575,34 @@ export function createPreviewEngine({
     }
 
     // Streaming raw file & media endpoint with HTTP Range (206 Partial Content) support for video/audio/PDF
+    if ((req.method === 'GET' || req.method === 'HEAD') && pathname.startsWith('/api/web/')) {
+      const located = lookupWebPreview(pathname);
+      if (!located || located.error) {
+        return sendJson(res, located?.status || 400, { error: located?.error || 'Bad web path' });
+      }
+      const check = resolveSafeFilePath(located.filePath);
+      if (check.error) {
+        return sendJson(res, check.status || 400, { error: check.error });
+      }
+      try {
+        return pipeInlineFile(req, res, check.resolvedPath);
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/open-in-browser') {
+      try {
+        const body = await readJsonBody(req);
+        const check = resolveSafeFilePath(body.path || '', body.base || '');
+        if (check.error) return sendJson(res, check.status || 400, { error: check.error });
+        openWithDefaultBrowser(check.resolvedPath);
+        return sendJson(res, 200, { ok: true, path: check.resolvedPath });
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    }
+
     if ((req.method === 'GET' || req.method === 'HEAD') && (pathname === '/api/raw-file' || pathname === '/api/file')) {
       const targetPath = url.searchParams.get('path') || '';
       const baseDir = url.searchParams.get('base') || '';
@@ -1469,62 +1611,7 @@ export function createPreviewEngine({
         return sendJson(res, check.status || 400, { error: check.error });
       }
       try {
-        const st = statSync(check.resolvedPath);
-        const totalSize = st.size;
-        const ext = extname(check.resolvedPath).toLowerCase();
-        const contentType = pathname === '/api/file'
-          ? 'text/plain; charset=utf-8'
-          : (MIME_TYPES[ext] || 'application/octet-stream');
-        const encodedName = encodeURIComponent(basename(check.resolvedPath));
-        const baseHeaders = {
-          'Content-Type': contentType,
-          'Accept-Ranges': 'bytes',
-          'Cache-Control': 'no-cache',
-          'Content-Disposition': `inline; filename*=UTF-8''${encodedName}`,
-        };
-
-        const rangeReq = parseByteRangeHeader(req.headers.range, totalSize);
-        if (rangeReq?.invalid) {
-          res.writeHead(416, {
-            ...baseHeaders,
-            'Content-Range': `bytes */${totalSize}`,
-          });
-          res.end();
-          return;
-        }
-
-        if (rangeReq) {
-          const { start, end } = rangeReq;
-          const chunkLen = end - start + 1;
-          res.writeHead(206, {
-            ...baseHeaders,
-            'Content-Range': `bytes ${start}-${end}/${totalSize}`,
-            'Content-Length': chunkLen,
-          });
-          if (req.method === 'HEAD') {
-            res.end();
-            return;
-          }
-          const stream = createReadStream(check.resolvedPath, { start, end });
-          req.on('close', () => stream.destroy());
-          stream.on('error', () => { if (!res.headersSent) res.writeHead(500); res.end(); });
-          stream.pipe(res);
-          return;
-        }
-
-        res.writeHead(200, {
-          ...baseHeaders,
-          'Content-Length': totalSize,
-        });
-        if (req.method === 'HEAD') {
-          res.end();
-          return;
-        }
-        const stream = createReadStream(check.resolvedPath);
-        req.on('close', () => stream.destroy());
-        stream.on('error', () => { if (!res.headersSent) res.writeHead(500); res.end(); });
-        stream.pipe(res);
-        return;
+        return pipeInlineFile(req, res, check.resolvedPath, { asPlainText: pathname === '/api/file' });
       } catch (err) {
         return sendJson(res, 500, { error: err.message });
       }

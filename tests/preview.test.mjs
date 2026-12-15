@@ -22,7 +22,7 @@ import {
   stripAnsi,
 } from '../server/custom-preview.mjs';
 import { PreviewAuthManager } from '../server/auth.mjs';
-import { classifyFile, hookPhaseIsRunning, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, sessionActivityUpdatedAt, startStandaloneServer } from '../server/app.mjs';
+import { classifyFile, hookPhaseIsRunning, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, resolveWebPreviewFile, sessionActivityUpdatedAt, startStandaloneServer } from '../server/app.mjs';
 import { expandTableLineBreaks, formatMarkdownTable, mathPlaceholdersToSource, stripFontMarkup, tocFoldVisibility, tocItemHasChildren } from '../public/js/markdown.js';
 import {
   buildPickerLaunch,
@@ -702,6 +702,52 @@ test('PreviewAuthManager & CLI password subcommands support set, print, disable,
       headers: { Cookie: cookieHeader },
     });
     assert.equal(authedRes.status, 200);
+  } finally {
+    engine.close();
+    await new Promise((r) => server.close(r));
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('HTML pages render from their own folder and cannot escape it', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'amp-html-'));
+  const site = join(tmp, 'site');
+  mkdirSync(join(site, 'css'), { recursive: true });
+  writeFileSync(join(site, 'index.html'), '<!doctype html><html><head><link rel="stylesheet" href="css/app.css"></head><body><h1>Rendered page</h1></body></html>');
+  writeFileSync(join(site, 'css', 'app.css'), 'h1{color:rgb(12, 34, 56)}');
+  writeFileSync(join(tmp, 'secret.txt'), 'do-not-leak');
+
+  assert.equal(classifyFile(join(site, 'index.html')).kind, 'html');
+  assert.equal(classifyFile('page.htm').kind, 'html');
+  assert.equal(resolveWebPreviewFile(site, 'css/app.css').filePath, resolve(site, 'css/app.css'));
+  assert.equal(resolveWebPreviewFile(site, '../secret.txt').status, 403);
+
+  const { server, port, engine } = await startStandaloneServer({
+    port: 0,
+    storePersistPath: join(tmp, 'docs-store.json'),
+    authPersistPath: join(tmp, 'auth-config.json'),
+  });
+  try {
+    const info = await (await fetch(`http://127.0.0.1:${port}/api/file-info?path=${encodeURIComponent(join(site, 'index.html'))}`)).json();
+    assert.equal(info.kind, 'html');
+    assert.equal(info.content, undefined);
+    assert.match(info.webUrl, /^\/api\/web\/[^/]+\/index\.html$/);
+
+    const page = await fetch(`http://127.0.0.1:${port}${info.webUrl}`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type') || '', /text\/html/);
+    assert.match(await page.text(), /Rendered page/);
+
+    const cssUrl = info.webUrl.replace(/index\.html$/, 'css/app.css');
+    const css = await fetch(`http://127.0.0.1:${port}${cssUrl}`);
+    assert.equal(css.status, 200);
+    assert.match(css.headers.get('content-type') || '', /text\/css/);
+    assert.match(await css.text(), /rgb\(12, 34, 56\)/);
+
+    const escaped = await fetch(`http://127.0.0.1:${port}${info.webUrl.replace(/index\.html$/, '..%2Fsecret.txt')}`);
+    assert.equal(escaped.status, 403);
+    const missing = await fetch(`http://127.0.0.1:${port}/api/web/not-a-cap/index.html`);
+    assert.equal(missing.status, 404);
   } finally {
     engine.close();
     await new Promise((r) => server.close(r));

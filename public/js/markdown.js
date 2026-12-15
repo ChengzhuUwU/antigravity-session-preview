@@ -29,6 +29,8 @@ const MEDIA_PREVIEW_EXTS = new Set([
 const INLINE_VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogv']);
 const INLINE_AUDIO_EXTS = new Set(['.mp3', '.wav', '.flac', '.ogg', '.oga', '.m4a', '.aac', '.opus', '.weba']);
 
+const WEB_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
+
 const DOC_FILE_EXTS = new Set([
   '.md', '.markdown', '.mdx', '.txt', '.log', '.rst', '.csv', '.tsv',
 ]);
@@ -63,7 +65,7 @@ const CODE_FILE_EXTS = new Set([
   '.rs', '.go', '.java', '.kt', '.kts', '.scala', '.cs', '.swift', '.rb', '.php', '.lua',
   '.sh', '.bash', '.zsh', '.ps1', '.bat', '.cmd',
   '.json', '.jsonl', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf',
-  '.xml', '.html', '.css', '.scss', '.vue', '.svelte',
+  '.xml', '.css', '.scss', '.vue', '.svelte',
   '.sql', '.graphql', '.proto', '.cmake', '.gradle', '.tex', '.bib', '.gitignore',
 ]);
 
@@ -253,7 +255,7 @@ export function isPreviewableFilePath(rawHref) {
   if (dotIdx === -1) return true;
   const ext = filename.slice(dotIdx);
   if (NON_PREVIEWABLE_BINARY_EXTS.has(ext)) return false;
-  return CODE_FILE_EXTS.has(ext) || DOC_FILE_EXTS.has(ext) || IMAGE_FILE_EXTS.has(ext) || MEDIA_PREVIEW_EXTS.has(ext);
+  return CODE_FILE_EXTS.has(ext) || WEB_PAGE_EXTS.has(ext) || DOC_FILE_EXTS.has(ext) || IMAGE_FILE_EXTS.has(ext) || MEDIA_PREVIEW_EXTS.has(ext);
 }
 
 export function classifyHref(rawHref) {

@@ -2665,6 +2665,37 @@ mark.find-hit.current {
   opacity: 1;
 }
 
+.html-page-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+  border: 0;
+  background: #fff;
+}
+
+.popup-preview-body:has(.html-page-frame),
+.side-preview-body:has(.html-page-frame) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+}
+
+.reader-column:has(.html-page-frame),
+.html-doc-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 70vh;
+}
+
+.html-doc-host .html-page-frame {
+  min-height: 70vh;
+}
+
 .popup-preview-body {
   flex: 1;
   min-height: 0;
