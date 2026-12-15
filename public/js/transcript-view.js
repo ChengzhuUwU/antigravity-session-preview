@@ -20,6 +20,45 @@ function formatDuration(ms) {
 
 const LONG_PROMPT_LINES = 8;
 const LONG_PROMPT_CHARS = 480;
+const TURN_BATCH_SIZE = 35;
+
+// Ranges use transcript positions: scheduled checks have their own turn numbering.
+// Only the latest turns are mounted; every earlier turn lives in a collapsible section
+// that renders on demand, so nothing is hidden and the DOM stays bounded.
+//
+// When a live update lands while the reader is scrolled up, the boundary stays where it
+// is, so the turn being read cannot slide into a collapsed section. It only rolls while
+// the reader is at the bottom watching new replies arrive, or once a whole extra batch has
+// arrived, so a long-running session cannot grow the mounted DOM without limit.
+export function transcriptSections(turns, openHistory, previousStart = null, { roll = true } = {}) {
+  const cutoff = Math.max(0, turns.length - TURN_BATCH_SIZE);
+  const recentStart = previousStart == null || roll || cutoff - previousStart > TURN_BATCH_SIZE
+    ? cutoff
+    : Math.min(previousStart, cutoff);
+  const sections = [];
+  for (let start = 0; start < recentStart; start += TURN_BATCH_SIZE) {
+    const end = Math.min(start + TURN_BATCH_SIZE, recentStart);
+    const id = `history-${turns[start].id}`;
+    const open = openHistory.has(id);
+    const range = end === start + 1 ? String(end) : `${start + 1}–${end}`;
+    sections.push({
+      id,
+      label: t('earlierTurns', { range }),
+      preview: cleanTocSnippet(turns[start].user?.request, 64) || turns[start].scheduleLabel || '',
+      count: end - start,
+      open,
+      turns: open ? turns.slice(start, end) : [],
+    });
+  }
+  sections.push({
+    id: 'recent-turns',
+    recent: true,
+    label: t('recentTurns', { count: turns.length - recentStart }),
+    count: turns.length - recentStart,
+    turns: turns.slice(recentStart),
+  });
+  return { sections, recentStart };
+}
 
 export function isLongUserPrompt(text) {
   const value = String(text || '');
@@ -49,6 +88,16 @@ function collectModelPlainParts(turn) {
     }
   }
   return parts;
+}
+
+function turnMatchesQuery(turn, needle) {
+  if (!needle) return true;
+  const haystacks = [
+    turn?.user?.request,
+    turn?.scheduleLabel,
+    ...collectModelPlainParts(turn),
+  ];
+  return haystacks.some((text) => String(text || '').toLowerCase().includes(needle));
 }
 
 export function formatPromptPlainText(turn) {
@@ -850,17 +899,13 @@ function renderLiveStreamFooterHtml(isTurnRunning, hookState, liveTaskLog, turnR
   </div>`;
 }
 
-function buildTurnElement(turn, { theme, baseDir, expandedState, isTurnRunning, isTurnWaitingDecision = false, hookState = null, liveTaskLog = null, isLiveUpdate = false, onStreamTick = null, turnRunningSinceMs = 0 }) {
+function buildTurnElement(turn, { theme, baseDir, expandedState, sig, isTurnRunning, isTurnWaitingDecision = false, hookState = null, liveTaskLog = null, isLiveUpdate = false, onStreamTick = null, turnRunningSinceMs = 0 }) {
   const el = document.createElement('section');
   el.className = 'turn-block';
   el.id = turn.id;
   el.dataset.turnId = turn.id;
   const isTurnInterrupted = Boolean(turn.interrupted && !isTurnRunning && !isTurnWaitingDecision);
-  const liveSig = (isTurnRunning || isTurnWaitingDecision)
-    ? `${isTurnWaitingDecision ? 'wait' : (hookState?.phase || '')}:${hookState?.toolName || ''}:${liveTaskLog?.size || 0}`
-    : '';
-  const stateTag = isTurnWaitingDecision ? 'wait' : (isTurnRunning ? 'run' : (isTurnInterrupted ? 'canceled' : 'done'));
-  el.dataset.signature = `${turnSignature(turn)}:${stateTag}:${liveSig}:${baseDir}:${getLang()}:${transcriptSourceMode ? 'src' : 'md'}`;
+  el.dataset.signature = sig;
 
   const promptText = turn.user?.request || '';
   el.dataset.promptPreview = turn.kind === 'schedule' ? '' : cleanTocSnippet(promptText, 18);
@@ -1544,7 +1589,9 @@ export class TranscriptRenderer {
     this.expandedState = new Set();
     this.turnRunningSince = new Map();
     this.activeCliTab = null; // null | 'btw' | 'context' | 'usage'
-    this.windowLimit = 35;
+    this.openHistory = new Set();
+    this.recentStart = null;
+    this.sectionMeta = [];
     this.currentConversationId = null;
     this.lastView = null;
     this.lastIsRunning = false;
@@ -1775,10 +1822,9 @@ export class TranscriptRenderer {
         return;
       }
 
-      const loadMoreBtn = e.target.closest('[data-action="load-earlier-turns"]');
-      if (loadMoreBtn) {
-        this.windowLimit += 40;
-        this._rerenderCurrent();
+      const historyBtn = e.target.closest('.turn-section-header[data-history-section]');
+      if (historyBtn) {
+        this.toggleHistorySection(historyBtn.dataset.historySection);
         return;
       }
 
@@ -1842,18 +1888,68 @@ export class TranscriptRenderer {
       cliInsights: this.lastCliInsights,
       artifacts: this.lastArtifacts,
       documentOutline: this.documentOutline,
+      // Expanding or collapsing a section must not also roll the boundary and unmount
+      // a newer batch the reader has not scrolled to yet.
+      keepHistoryBoundary: true,
     });
   }
 
-  expandWindowForSearch() {
-    const total = this.lastView?.turns?.length || 0;
-    if (total > this.windowLimit) {
-      this.windowLimit = total;
-      this._rerenderCurrent();
+  toggleHistorySection(id) {
+    if (!id) return false;
+    const header = this.container.querySelector(`.turn-section-header[data-history-section="${CSS.escape(id)}"]`);
+    const host = this.container.parentElement;
+    const headerTop = header ? header.getBoundingClientRect().top : null;
+    const opening = !this.openHistory.has(id);
+    if (opening) this.openHistory.add(id);
+    else this.openHistory.delete(id);
+    this._rerenderCurrent();
+    // Collapsing a long section that the reader sits inside would otherwise jump the
+    // viewport to an unrelated turn; keep the section header where it was.
+    if (headerTop == null || !host) return opening;
+    const nextHeader = this.container.querySelector(`.turn-section-header[data-history-section="${CSS.escape(id)}"]`);
+    if (nextHeader) {
+      const delta = nextHeader.getBoundingClientRect().top - headerTop;
+      if (Math.abs(delta) > 1) host.scrollTop += delta;
     }
+    return opening;
   }
 
-  render(convId, view, { isRunning = false, isLiveUpdate = false, hookState = null, liveTaskLog = null, baseDir, subagents = [], parentSession = null, cliInsights = null, artifacts = [], documentOutline = false } = {}) {
+  expandWindowForSearch(query = '') {
+    const closed = [...this.container.querySelectorAll('.turn-section-header.is-history[data-open="false"]')];
+    if (!closed.length) return false;
+    const needle = String(query || '').trim().toLowerCase();
+    const turns = this.lastView?.turns || [];
+    const { sections } = transcriptSections(turns, this.openHistory, this.recentStart, { roll: false });
+    let changed = false;
+    for (const node of closed) {
+      const id = node.dataset.historySection;
+      const section = sections.find((entry) => entry.id === id);
+      if (!section) continue;
+      const start = turns.findIndex((turn) => turn.id === section.id.slice('history-'.length));
+      if (start < 0) continue;
+      // Only mount a hidden section when the query can actually hit it, so searching a
+      // very long session does not pull every old turn back into the DOM at once.
+      if (needle) {
+        const range = turns.slice(start, start + section.count);
+        if (!range.some((turn) => turnMatchesQuery(turn, needle))) continue;
+      }
+      this.openHistory.add(id);
+      changed = true;
+    }
+    if (!changed) return false;
+    this._rerenderCurrent();
+    return true;
+  }
+
+  /** True while the reader is watching the newest reply, so new turns may scroll in. */
+  _isNearBottom() {
+    const host = this.container?.parentElement;
+    if (!host) return true;
+    const gap = host.scrollHeight - host.scrollTop - host.clientHeight;
+    return gap < 240;
+  }
+
+  render(convId, view, { isRunning = false, isLiveUpdate = false, hookState = null, liveTaskLog = null, baseDir, subagents = [], parentSession = null, cliInsights = null, artifacts = [], documentOutline = false, keepHistoryBoundary = false } = {}) {
     this.documentOutline = Boolean(documentOutline);
     if (baseDir !== undefined) this.baseDir = baseDir || '';
     this.lastSubagents = subagents;
@@ -1867,7 +1963,8 @@ export class TranscriptRenderer {
       this.expandedState.clear();
       this.turnRunningSince.clear();
       this.activeCliTab = null;
-      this.windowLimit = 35;
+      this.openHistory.clear();
+      this.recentStart = null;
       this.container.innerHTML = '';
     }
     this.lastView = view;
@@ -1875,13 +1972,19 @@ export class TranscriptRenderer {
 
     const turns = view?.turns || [];
     if (turns.length === 0) {
+      this.openHistory.clear();
+      this.recentStart = null;
       this.container.innerHTML = `<div class="empty-state"><strong>Empty conversation</strong><span>Waiting for the first message or tool output…</span></div>`;
       this.onTocChanged?.([]);
       return;
     }
 
-    const startIdx = Math.max(0, turns.length - this.windowLimit);
-    const visibleTurns = turns.slice(startIdx);
+    const nearBottom = this._isNearBottom();
+    const { sections, recentStart } = transcriptSections(turns, this.openHistory, this.recentStart, {
+      roll: keepHistoryBoundary ? false : (!isLiveUpdate || nearBottom),
+    });
+    this.recentStart = recentStart;
+    const visibleTurns = sections.flatMap((section) => section.turns);
     const lastTurn = turns[turns.length - 1];
 
     const isWaitingSummary = view?.summary?.activeStatus === 'waiting_decision';
@@ -1985,87 +2088,157 @@ export class TranscriptRenderer {
     }
 
     const anchorAfterRibbon = subBanner && subBanner.parentElement ? subBanner : ribbon;
-    let loadBtn = this.container.querySelector(':scope > .load-earlier-btn');
-    if (startIdx > 0) {
-      if (!loadBtn) {
-        loadBtn = document.createElement('button');
-        loadBtn.type = 'button';
-        loadBtn.className = 'load-earlier-btn';
-        loadBtn.dataset.action = 'load-earlier-turns';
-        anchorAfterRibbon.after(loadBtn);
-      }
-      loadBtn.textContent = t('showEarlierTurns', { count: startIdx });
-    } else if (loadBtn) {
-      loadBtn.remove();
-    }
 
     const existingById = new Map();
     this.container.querySelectorAll(':scope > .turn-block').forEach((node) => {
       existingById.set(node.dataset.turnId, node);
     });
+    const existingSections = new Map();
+    this.container.querySelectorAll(':scope > .turn-section-header').forEach((node) => {
+      existingSections.set(node.dataset.historySection, node);
+    });
+
+    // Handing a whole batch of turns from "latest" to "earlier history" removes content
+    // above the viewport, so remember where the first surviving turn sits and put it back.
+    const scrollHost = this.container.parentElement;
+    const anchorTurn = turns[recentStart] ? existingById.get(turns[recentStart].id) : null;
+    const anchorTop = anchorTurn ? anchorTurn.getBoundingClientRect().top : null;
 
     const visibleIds = new Set(visibleTurns.map((t) => t.id));
     for (const [id, node] of existingById.entries()) {
       if (!visibleIds.has(id)) node.remove();
     }
+    const sectionIds = new Set(sections
+      .filter((section) => (section.recent ? recentStart > 0 : true))
+      .map((section) => section.id));
+    for (const [id, node] of existingSections.entries()) {
+      if (!sectionIds.has(id)) { node.remove(); existingSections.delete(id); }
+    }
 
-    for (const turn of visibleTurns) {
-      const tailItem = turn.items[turn.items.length - 1];
-      const endedWithFinalReply = Boolean(
-        tailItem?.kind === 'markdown' &&
-        !tailItem.intermediate &&
-        view?.summary?.activeStatus !== 'running' &&
-        !isRunning
-      );
-      const isTurnWaitingDecision = Boolean(turn.id === lastTurn?.id && isWaitingSummary);
-      const isTurnRunning = Boolean(
-        turn.id === lastTurn?.id &&
-        !isTurnWaitingDecision &&
-        !isCanceledSummary &&
-        !hookStopped &&
-        (isRunning || view?.summary?.activeStatus === 'running') &&
-        !endedWithFinalReply
-      );
-      const isTurnInterrupted = Boolean(turn.interrupted && !isTurnRunning && !isTurnWaitingDecision);
-      const liveSig = (isTurnRunning || isTurnWaitingDecision)
-        ? `${isTurnWaitingDecision ? 'wait' : (hookState?.phase || '')}:${hookState?.toolName || ''}:${liveTaskLog?.size || 0}`
-        : '';
-      const stateTag = isTurnWaitingDecision ? 'wait' : (isTurnRunning ? 'run' : (isTurnInterrupted ? 'canceled' : 'done'));
-      const sig = `${turnSignature(turn)}:${stateTag}:${liveSig}:${this.baseDir}:${getLang()}:${transcriptSourceMode ? 'src' : 'md'}`;
-      const existing = existingById.get(turn.id);
-      if (existing && existing.dataset.signature === sig) {
-        continue;
+    const placeAfter = (node, cursor) => {
+      if (node === cursor || node.previousElementSibling === cursor) return node;
+      if (cursor) cursor.after(node);
+      else this.container.appendChild(node);
+      return node;
+    };
+
+    this.sectionMeta = [];
+    let cursor = anchorAfterRibbon;
+    for (const section of sections) {
+      // A conversation short enough to fit in one batch gets no section chrome at all.
+      const showHeader = !(section.recent && recentStart === 0);
+      const open = Boolean(section.recent || section.open);
+      let header = showHeader ? existingSections.get(section.id) : null;
+      if (showHeader && !header) {
+        header = document.createElement('div');
+        header.className = 'turn-section-header';
+        header.id = section.id;
+        header.dataset.historySection = section.id;
+        header.innerHTML = `
+          <button type="button" class="turn-section-trigger">
+            <span class="turn-section-left">
+              ${CHEVRON_SVG}
+              <span class="turn-section-label"></span>
+              <span class="turn-section-count"></span>
+            </span>
+            <span class="turn-section-preview"></span>
+          </button>
+        `;
+        existingSections.set(section.id, header);
       }
-      const turnRunningSinceMs = this.turnRunningSince.get(turn.id) || 0;
-      const animateTurn = Boolean(isLiveUpdate && turn.id === lastTurn?.id);
-      if (existing) {
-        patchTurnElementInPlace(existing, turn, {
-          theme: this.theme,
-          baseDir: this.baseDir,
-          expandedState: this.expandedState,
-          isTurnRunning,
-          isTurnWaitingDecision,
-          hookState,
-          liveTaskLog,
-          sig,
-          isLiveUpdate: animateTurn,
-          onStreamTick: this.onStreamTick,
-          turnRunningSinceMs,
+      if (header) {
+        header.dataset.open = String(open);
+        header.classList.toggle('is-history', !section.recent);
+        const trigger = header.querySelector('.turn-section-trigger');
+        trigger.setAttribute('aria-expanded', String(open));
+        trigger.disabled = section.recent;
+        trigger.title = section.recent ? '' : t(open ? 'collapseHistoryTip' : 'expandHistoryTip');
+        header.querySelector('.turn-section-label').textContent = section.label;
+        header.querySelector('.turn-section-count').textContent = t('turnsCountShort', { count: section.count });
+        const preview = header.querySelector('.turn-section-preview');
+        preview.textContent = section.recent ? '' : section.preview;
+        preview.hidden = section.recent || !section.preview;
+        this.sectionMeta.push({
+          id: section.id,
+          label: section.label,
+          preview: section.preview,
+          count: section.count,
+          isHistory: !section.recent,
+          open,
         });
-      } else {
-        const freshNode = buildTurnElement(turn, {
-          theme: this.theme,
-          baseDir: this.baseDir,
-          expandedState: this.expandedState,
-          isTurnRunning,
-          isTurnWaitingDecision,
-          hookState,
-          liveTaskLog,
-          isLiveUpdate: animateTurn,
-          onStreamTick: this.onStreamTick,
-          turnRunningSinceMs,
-        });
-        this.container.appendChild(freshNode);
+        cursor = placeAfter(header, cursor);
+      }
+
+      for (const turn of section.turns) {
+        const tailItem = turn.items[turn.items.length - 1];
+        const endedWithFinalReply = Boolean(
+          tailItem?.kind === 'markdown' &&
+          !tailItem.intermediate &&
+          view?.summary?.activeStatus !== 'running' &&
+          !isRunning
+        );
+        const isTurnWaitingDecision = Boolean(turn.id === lastTurn?.id && isWaitingSummary);
+        const isTurnRunning = Boolean(
+          turn.id === lastTurn?.id &&
+          !isTurnWaitingDecision &&
+          !isCanceledSummary &&
+          !hookStopped &&
+          (isRunning || view?.summary?.activeStatus === 'running') &&
+          !endedWithFinalReply
+        );
+        const isTurnInterrupted = Boolean(turn.interrupted && !isTurnRunning && !isTurnWaitingDecision);
+        const liveSig = (isTurnRunning || isTurnWaitingDecision)
+          ? `${isTurnWaitingDecision ? 'wait' : (hookState?.phase || '')}:${hookState?.toolName || ''}:${liveTaskLog?.size || 0}`
+          : '';
+        const stateTag = isTurnWaitingDecision ? 'wait' : (isTurnRunning ? 'run' : (isTurnInterrupted ? 'canceled' : 'done'));
+        const sig = `${turnSignature(turn)}:${stateTag}:${liveSig}:${this.baseDir}:${getLang()}:${transcriptSourceMode ? 'src' : 'md'}`;
+        const existing = existingById.get(turn.id);
+        const turnRunningSinceMs = this.turnRunningSince.get(turn.id) || 0;
+        const animateTurn = Boolean(isLiveUpdate && turn.id === lastTurn?.id);
+        if (existing && existing.dataset.signature === sig) {
+          cursor = placeAfter(existing, cursor);
+          continue;
+        }
+        if (existing) {
+          patchTurnElementInPlace(existing, turn, {
+            theme: this.theme,
+            baseDir: this.baseDir,
+            expandedState: this.expandedState,
+            isTurnRunning,
+            isTurnWaitingDecision,
+            hookState,
+            liveTaskLog,
+            sig,
+            isLiveUpdate: animateTurn,
+            onStreamTick: this.onStreamTick,
+            turnRunningSinceMs,
+          });
+          cursor = placeAfter(existing, cursor);
+        } else {
+          const freshNode = buildTurnElement(turn, {
+            theme: this.theme,
+            baseDir: this.baseDir,
+            expandedState: this.expandedState,
+            sig,
+            isTurnRunning,
+            isTurnWaitingDecision,
+            hookState,
+            liveTaskLog,
+            isLiveUpdate: animateTurn,
+            onStreamTick: this.onStreamTick,
+            turnRunningSinceMs,
+          });
+          existingById.set(turn.id, freshNode);
+          cursor = placeAfter(freshNode, cursor);
+        }
+      }
+    }
+
+    if (anchorTop != null && scrollHost) {
+      const restored = turns[recentStart] ? this.container.querySelector(`.turn-block[data-turn-id="${CSS.escape(turns[recentStart].id)}"]`) : null;
+      if (restored) {
+        const delta = restored.getBoundingClientRect().top - anchorTop;
+        if (Math.abs(delta) > 1) scrollHost.scrollTop += delta;
       }
     }
 
@@ -2076,7 +2249,26 @@ export class TranscriptRenderer {
     const items = [];
     const seenIds = new Set();
     let headingIdx = 0;
-    this.container.querySelectorAll('.turn-block').forEach((turnEl) => {
+    for (const node of this.container.children) {
+      if (node.classList.contains('turn-section-header')) {
+        const meta = this.sectionMeta.find((entry) => entry.id === node.dataset.historySection);
+        if (!meta) continue;
+        seenIds.add(node.id);
+        items.push({
+          id: node.id,
+          label: meta.label,
+          fullTitle: meta.preview ? `${meta.label} · ${meta.preview}` : meta.label,
+          count: meta.count,
+          isHistorySection: true,
+          isHistory: meta.isHistory,
+          open: meta.open,
+          level: 0,
+          isTurn: false,
+        });
+        continue;
+      }
+      if (!node.classList.contains('turn-block')) continue;
+      const turnEl = node;
       const badge = turnEl.querySelector('.user-badge')?.textContent || turnEl.id;
       const scheduleLabel = turnEl.dataset.scheduleLabel || '';
       const snippet = turnEl.dataset.promptPreview || '';
@@ -2114,7 +2306,7 @@ export class TranscriptRenderer {
           items.push({ id: h.id, label: txt, fullTitle: txt, level, depth, isTurn: false });
         });
       });
-    });
+    }
     this.container.querySelectorAll('.assistant-markdown').forEach((node) => installHeadingFoldsDeep(node));
     return items;
   }

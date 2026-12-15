@@ -56,7 +56,7 @@ import {
   outlineLeadLabel,
   renderMarkdownHtml,
 } from '../public/js/markdown.js';
-import { buildBtwSavedTurn, btwForkConversationId, formatPromptPlainText, formatResponsePlainText, formatTurnPlainText, isLongUserPrompt, pickLatestBtwKey } from '../public/js/transcript-view.js';
+import { buildBtwSavedTurn, btwForkConversationId, formatPromptPlainText, formatResponsePlainText, formatTurnPlainText, isLongUserPrompt, pickLatestBtwKey, transcriptSections } from '../public/js/transcript-view.js';
 import { execFileSync } from 'node:child_process';
 
 test('a /btw fork stays out of the session list but a subagent does not', () => {
@@ -2388,4 +2388,62 @@ test('native file picker chooses the OS dialog and hides a missing Linux tool', 
   });
   assert.equal(canceled.canceled, true);
   assert.equal(canceled.path, '');
+});
+
+test('long sessions keep every turn reachable through collapsed history sections', () => {
+  const makeTurns = (count) => Array.from({ length: count }, (_, i) => ({
+    id: `turn-${i + 1}`,
+    index: i + 1,
+    user: { request: `Question ${i + 1}` },
+    items: [{ kind: 'markdown', intermediate: false, text: `Reply ${i + 1}` }],
+    stats: { thinkingCount: 0, toolCount: 0, errorCount: 0 },
+  }));
+
+  // Short conversations have no history section at all.
+  const short = transcriptSections(makeTurns(20), new Set());
+  assert.equal(short.recentStart, 0);
+  assert.equal(short.sections.length, 1);
+  assert.equal(short.sections[0].turns.length, 20);
+
+  const turns = makeTurns(120);
+  const open = new Set();
+  const { sections, recentStart } = transcriptSections(turns, open);
+  const history = sections.filter((section) => !section.recent);
+
+  assert.equal(recentStart, 85);
+  assert.deepEqual(history.map((section) => section.id), [
+    'history-turn-1',
+    'history-turn-36',
+    'history-turn-71',
+  ]);
+  assert.deepEqual(history.map((section) => section.count), [35, 35, 15]);
+  // Each turn belongs to exactly one section, so none is dropped from the outline.
+  assert.equal(sections.reduce((sum, section) => sum + section.count, 0), turns.length);
+  // Collapsed sections mount nothing; the visible batches stay contiguous.
+  assert.equal(history.every((section) => section.turns.length === 0), true);
+  assert.equal(sections.at(-1).turns[0].id, 'turn-86');
+
+  // Expanding one section mounts exactly that batch, in order.
+  open.add(history[1].id);
+  const expanded = transcriptSections(turns, open).sections;
+  assert.deepEqual(expanded[1].turns.map((turn) => turn.id).slice(0, 2), ['turn-36', 'turn-37']);
+  assert.equal(expanded[1].turns.length, 35);
+  assert.equal(expanded[0].turns.length, 0);
+  assert.equal(expanded[2].turns.length, 0);
+
+  // A frozen boundary keeps the reader's batch mounted while new replies arrive.
+  const frozen = transcriptSections(makeTurns(130), open, recentStart, { roll: false });
+  assert.equal(frozen.recentStart, recentStart);
+  assert.equal(frozen.sections.at(-1).count, 130 - recentStart);
+  // …but it still rolls once a whole extra batch piled up, so the DOM cannot grow forever.
+  const forced = transcriptSections(makeTurns(170), open, recentStart, { roll: false });
+  assert.equal(forced.recentStart, 170 - 35);
+  assert.equal(forced.sections.filter((section) => !section.recent).length, 4);
+  // Opening or collapsing a section must not move it either.
+  assert.equal(transcriptSections(turns, open, recentStart, { roll: false }).recentStart, recentStart);
+  // At the bottom the boundary rolls with the newest replies, but never below the cutoff.
+  assert.equal(transcriptSections(makeTurns(130), open, recentStart).recentStart, 95);
+
+  // Switching conversation clears the remembered boundary.
+  assert.equal(transcriptSections(turns, new Set(), null).recentStart, 85);
 });

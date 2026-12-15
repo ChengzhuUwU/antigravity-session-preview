@@ -1272,6 +1272,26 @@ function renderToc(items) {
   }
   const hidden = tocFoldVisibility(latestTocItems, latestTocItems.filter((it) => isHeadingFolded(it.id)).map((it) => it.id));
   list.innerHTML = latestTocItems.map((it, index) => {
+    if (it.isHistorySection) {
+      if (!it.isHistory) {
+        return `<div class="toc-row toc-section-row is-recent">
+          <span class="toc-fold-spacer"></span>
+          <button type="button" class="toc-link toc-section-link is-recent" data-target-id="${escapeHtml(it.id)}" title="${escapeHtml(it.fullTitle || it.label)}">
+            <span class="toc-section-label">${escapeHtml(it.label)}</span>
+            <span class="toc-section-count">${escapeHtml(t('turnsCountShort', { count: it.count }))}</span>
+          </button>
+        </div>`;
+      }
+      const open = Boolean(it.open);
+      return `<div class="toc-row toc-section-row">
+        <span class="toc-fold-spacer"></span>
+        <button type="button" class="toc-link toc-section-link${open ? ' is-open' : ''}" data-history-section="${escapeHtml(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${escapeHtml(it.fullTitle || it.label)}">
+          <svg class="toc-section-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
+          <span class="toc-section-label">${escapeHtml(it.label)}</span>
+          <span class="toc-section-count">${escapeHtml(t('turnsCountShort', { count: it.count }))}</span>
+        </button>
+      </div>`;
+    }
     const folded = isHeadingFolded(it.id);
     const canFold = tocItemHasChildren(latestTocItems, index);
     const foldHtml = canFold
@@ -4654,7 +4674,7 @@ function runFindInPage(query) {
   clearFindHighlights();
   if (!query || query.length < 2) return;
   if (state.mode === 'sessions') {
-    transcriptRenderer?.expandWindowForSearch();
+    transcriptRenderer?.expandWindowForSearch(query);
   }
   const root = el('reader-column');
   if (!root) return;
@@ -5018,7 +5038,6 @@ async function bootstrap() {
       }
     },
   });
-
   setTranscriptSourceMode(state.mdSource);
 
   const mdCallbacks = {
@@ -5490,6 +5509,16 @@ async function bootstrap() {
     if (allBtn) {
       e.preventDefault();
       setAllHeadingFolds(allBtn.dataset.foldAll === 'collapse');
+      return;
+    }
+    const historyBtn = e.target.closest('#toc-list [data-history-section]');
+    if (historyBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const targetId = historyBtn.dataset.historySection;
+      const opened = transcriptRenderer?.toggleHistorySection(targetId);
+      // Expanding from the Outline is a navigation action, so bring the new turns into view.
+      if (opened) document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
     const foldBtn = e.target.closest('[data-fold-heading]');
