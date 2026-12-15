@@ -1565,7 +1565,7 @@ function patchConversationSidebarState(convId, { hookState, stepCount, activeSta
   // The new turn is often missing until the model writes the next step.
   const nextActive = hookRunning || transcriptRunning || (Boolean(cur.active) && !hookStopped && !transcriptCanceled);
   const nextSteps = stepCount != null ? Math.max(cur.stepCount || 0, stepCount) : cur.stepCount;
-  const nextUpdated = Math.max(cur.updatedAt || 0, updatedAt || 0, nextHook?.updatedAt || 0);
+  const nextUpdated = Math.max(cur.updatedAt || 0, updatedAt || 0);
 
   let nextWaitingDecision = cur.waitingDecision || null;
   if (activeStatus === 'waiting_decision') {
@@ -2102,7 +2102,6 @@ function connectSSE({ convId = '', previewId = '' } = {}) {
       if (data.conversationId) {
         patchConversationSidebarState(data.conversationId, {
           hookState: data.hookState,
-          updatedAt: data.hookState?.updatedAt || Date.now(),
         });
       }
       if (data.conversationId === state.activeConvId) {

@@ -111,6 +111,20 @@ const BLOCKED_PATH_SEGMENTS = [
   /^\/etc\/(?:shadow|passwd|sudoers)/i,
 ];
 
+/**
+ * Sidebar "last active" time. Only transcript, task-log, and catalog stamps count.
+ * A Stop observation or a status hook is not activity, so opening an idle session
+ * must not move its clock to now.
+ */
+export function sessionActivityUpdatedAt(...stamps) {
+  let max = 0;
+  for (const stamp of stamps) {
+    const n = Number(stamp) || 0;
+    if (n > max) max = n;
+  }
+  return max;
+}
+
 export function hookPhaseIsRunning(phase, updatedAt = 0, now = Date.now()) {
   if (!phase || phase === 'stopped' || phase === 'idle' || phase === 'started') return false;
   const maxAge = (phase === 'tool_done' || phase === 'between_steps') ? 30000 : 75000;
@@ -756,7 +770,7 @@ export function createPreviewEngine({
       userCanceled: readOpts.userCanceled,
       externalActive: externallyRunning,
     });
-    const mergedUpdatedAt = Math.max(updatedAt, taskTail?.updatedAt || 0, readOpts.sessionStopped ? Date.now() : 0);
+    const mergedUpdatedAt = sessionActivityUpdatedAt(updatedAt, taskTail?.updatedAt);
     liveConvRuntime.set(convId, {
       stepCount: view?.summary?.totalSteps || 0,
       activeStatus: view?.summary?.activeStatus || 'idle',
@@ -850,7 +864,7 @@ export function createPreviewEngine({
                 ? null
                 : (c.waitingDecision || null)));
       const stepCount = Math.max(c.stepCount || 0, rt?.stepCount || 0);
-      const updatedAt = Math.max(c.updatedAt || 0, hs?.updatedAt || 0, rt?.updatedAt || 0);
+      const updatedAt = sessionActivityUpdatedAt(c.updatedAt, rt?.updatedAt);
       return {
         ...c,
         active,
@@ -1203,7 +1217,7 @@ export function createPreviewEngine({
         stepCount: view?.summary?.totalSteps || 0,
         activeStatus: view?.summary?.activeStatus || 'idle',
         pendingDecision: view?.summary?.pendingDecision || null,
-        updatedAt: Math.max(updatedAt, liveTaskLog?.updatedAt || 0),
+        updatedAt: sessionActivityUpdatedAt(updatedAt, liveTaskLog?.updatedAt),
       });
       if (tPath && tStat) {
         streamSnapshots.set(convId, {

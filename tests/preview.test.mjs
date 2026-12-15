@@ -22,7 +22,7 @@ import {
   stripAnsi,
 } from '../server/custom-preview.mjs';
 import { PreviewAuthManager } from '../server/auth.mjs';
-import { classifyFile, hookPhaseIsRunning, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, startStandaloneServer } from '../server/app.mjs';
+import { classifyFile, hookPhaseIsRunning, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, sessionActivityUpdatedAt, startStandaloneServer } from '../server/app.mjs';
 import { expandTableLineBreaks, formatMarkdownTable, mathPlaceholdersToSource, tocFoldVisibility, tocItemHasChildren } from '../public/js/markdown.js';
 import {
   buildPickerLaunch,
@@ -918,6 +918,12 @@ test('buildNormalizedView extracts live update_steps checklist and marks in-flig
   const viewNext = buildNormalizedView(steps);
   assert.equal(viewNext.turns[0].planSteps.doneCount, 1);
   assert.equal(viewNext.turns[0].planSteps.activeTitle, 'Pack & push tag');
+});
+
+test('session activity time stays on the transcript stamp', () => {
+  const transcript = Date.parse('2026-12-09T08:16:26.446Z');
+  assert.equal(sessionActivityUpdatedAt(transcript, 0, null, undefined), transcript);
+  assert.equal(sessionActivityUpdatedAt(transcript - 5000, transcript), transcript);
 });
 
 test('a database-active session stays running when the transcript has not caught up', () => {
