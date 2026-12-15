@@ -2205,14 +2205,22 @@ html[data-tables="expand"] .table-card:not(.force-compact) td,
   color: var(--accent);
 }
 
-.preview-fold-bar {
-  position: sticky;
-  top: 0;
-  z-index: 6;
-  max-width: var(--reader-max-width);
-  margin: 0 auto 14px;
-  background: var(--bg-canvas);
-  box-shadow: 0 10px 0 var(--bg-canvas);
+.topbar-right #reader-md-view {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+.topbar-right .fold-all-bar {
+  width: auto;
+  flex: 0 0 auto;
+  align-self: center;
+  border-radius: 8px;
+}
+
+.topbar-right .fold-all-bar button {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  font-size: 0.75rem;
 }
 
 .toc-list {

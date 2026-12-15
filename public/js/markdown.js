@@ -193,6 +193,41 @@ export function formatMarkdownTable(header, rows, align = []) {
   return [line(head), separator, ...body.map(line)].join('\n');
 }
 
+/** Source view of one Markdown block, with heading anchors the outline can use. */
+export function buildMarkdownSource(markdown, idPrefix) {
+  const pre = document.createElement('pre');
+  pre.className = 'md-source-view';
+  const toc = [];
+  const lines = String(markdown ?? '').split('\n');
+  let inFence = false;
+  lines.forEach((line, index) => {
+    if (index > 0) pre.appendChild(document.createTextNode('\n'));
+    const fence = line.trim().match(/^(```+|~~~+)/);
+    if (fence) inFence = !inFence;
+    const heading = !inFence && line.match(/^(#{1,6})[ \t]+(.+?)\s*#*\s*$/);
+    if (heading) {
+      const span = document.createElement('span');
+      const depth = heading[1].length;
+      span.id = `${idPrefix}-src-${toc.length + 1}`;
+      span.dataset.headingLevel = String(depth);
+      span.textContent = line;
+      pre.appendChild(span);
+      const label = heading[2].replace(/[*_`~]/g, '').trim();
+      toc.push({
+        id: span.id,
+        label,
+        fullTitle: label,
+        level: Math.min(3, depth),
+        depth,
+        isTurn: false,
+      });
+    } else {
+      pre.appendChild(document.createTextNode(line));
+    }
+  });
+  return { node: pre, toc };
+}
+
 export function slugifyHeading(text) {
   return String(text ?? '')
     .trim()
@@ -298,7 +333,7 @@ export function buildRawFileUrl(rawPath, baseDir = '') {
  * Approximation marks such as `~17 ep` then pair with the next `~` and draw a
  * line through the text between them. Real strikethrough stays `~~text~~`.
  */
-const ANCHOR_MARKUP = /[`*_~#]/;
+const ANCHOR_MARKUP = /[`*_~#\\|]/;
 
 export function isAnchorMarkup(ch) {
   return ANCHOR_MARKUP.test(ch);

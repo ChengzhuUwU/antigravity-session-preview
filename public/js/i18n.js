@@ -465,7 +465,7 @@ const MESSAGES = {
     exportBtn: '导出 .md',
     exportTip: '导出纯净 Markdown 文件',
     mdViewRendered: '预览',
-    mdViewSource: '源文',
+    mdViewSource: '源码',
     mdViewTip: '在渲染结果和 Markdown 原文之间切换',
     outlineBtn: '大纲',
     outlineTip: '切换右侧大纲栏 (O)',

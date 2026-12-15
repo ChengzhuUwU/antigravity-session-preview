@@ -6,6 +6,7 @@ import {
   isAnchorMarkup,
   locateAnchorProbe,
   renderMarkdownHtml,
+  buildMarkdownSource,
   enhanceMarkdownDom,
   installHeadingFoldsDeep,
   isHeadingFolded,
@@ -30,7 +31,7 @@ import {
   renderSpreadsheetViewer,
   renderPresentationViewer,
 } from './doc-viewers.js';
-import { TranscriptRenderer, appendLeadOutlineItem, buildBtwSavedTurn, btwForkConversationId, formatCompactTokens, noteBtwCardOpen, renderCliInsightsHtml, setBtwOpenScope } from './transcript-view.js';
+import { TranscriptRenderer, appendLeadOutlineItem, buildBtwSavedTurn, btwForkConversationId, formatCompactTokens, noteBtwCardOpen, renderCliInsightsHtml, setBtwOpenScope, setTranscriptSourceMode } from './transcript-view.js';
 import { createSidebarOrder, inheritSubagentProjectLabels, isIsolatedSubagentLocation, moveSidebarProject, noteSidebarRoster, sortGroupsBySidebarOrder } from './sidebar-order.js';
 import { folderShowsUnread, nextConversationReadState } from './read-state.js';
 
@@ -1058,6 +1059,7 @@ function applyCustomSlotColorLive(nextHex) {
 function applyLanguage(nextLang) {
   setLang(nextLang);
   applyStaticI18n();
+  syncMarkdownViewControls();
   const manageBtn = el('docs-manage-btn');
   if (manageBtn) {
     manageBtn.textContent = state.docsManageMode ? t('manageDoneBtn') : t('manageBtn');
@@ -2035,6 +2037,7 @@ function connectSSE({ convId = '', previewId = '' } = {}) {
         });
       }
       if (data.conversationId && data.conversationId === state.activeConvId && state.mode === 'sessions') {
+        const hadTurns = Boolean(state.currentViewData?.view?.turns?.length);
         state.currentViewData = { ...state.currentViewData, ...data };
         applyHookPhase(data.hookState, data.view?.summary);
         evaluateDecisionAlerts();
@@ -2051,6 +2054,7 @@ function connectSSE({ convId = '', previewId = '' } = {}) {
           cliInsights: state.currentViewData.cliInsights || null,
           artifacts: state.currentViewData.artifacts || [],
         });
+        if (hadTurns !== Boolean(data.view?.turns?.length)) syncMarkdownViewControls();
         if (state.autoFollow && nearBottom && scrollEl) {
           scrollEl.scrollTop = scrollEl.scrollHeight;
         }
@@ -2653,6 +2657,7 @@ async function openConversation(convId, { scrollToLatestUser = true } = {}) {
       cliInsights: data.cliInsights || null,
       artifacts: data.artifacts || [],
     });
+    syncMarkdownViewControls();
     if (scrollToLatestUser) {
       if (data.view?.summary?.activeStatus === 'waiting_decision') {
         scrollToDecisionCard(data.view?.summary?.pendingDecision?.id || '');
@@ -2799,20 +2804,33 @@ function bindMediaStageControls(bodyEl) {
   }
 }
 
-function markdownViewToggleInnerHtml() {
-  const source = state.mdSource;
-  return `<button type="button" class="prefs-seg-btn ${source ? '' : 'active'}" data-md-view="rendered">${escapeHtml(t('mdViewRendered'))}</button><button type="button" class="prefs-seg-btn ${source ? 'active' : ''}" data-md-view="source">${escapeHtml(t('mdViewSource'))}</button>`;
-}
-
 function syncMarkdownViewControls() {
-  const html = markdownViewToggleInnerHtml();
+  const views = [['rendered', t('mdViewRendered')], ['source', t('mdViewSource')]];
+  const activeView = state.mdSource ? 'source' : 'rendered';
   const tip = t('mdViewTip');
   document.querySelectorAll('[data-md-view-toggle]').forEach((node) => {
     node.title = tip;
-    node.innerHTML = html;
+    // Keep the pressed button attached if a preview updates between mousedown and click.
+    for (const [view, label] of views) {
+      let btn = node.querySelector(`[data-md-view="${view}"]`);
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'prefs-seg-btn';
+        btn.dataset.mdView = view;
+        node.appendChild(btn);
+      }
+      if (btn.textContent !== label) btn.textContent = label;
+      btn.classList.toggle('active', view === activeView);
+      btn.setAttribute('aria-pressed', String(view === activeView));
+    }
   });
   const showSide = Boolean(el('side-preview-body')?.querySelector('[data-md-stage]'));
   el('side-md-view')?.classList.toggle('hidden', !showSide);
+  const showReader = state.mode === 'sessions'
+    ? Boolean(state.currentViewData?.view?.turns?.length)
+    : Boolean(el('reader-column')?.querySelector('[data-md-stage]'));
+  el('reader-md-view')?.classList.toggle('hidden', !showReader);
   document.querySelectorAll('.file-float').forEach((win) => {
     const show = Boolean(win.querySelector('[data-float-body] [data-md-stage]'));
     win.querySelector('[data-float-md-view]')?.classList.toggle('hidden', !show);
@@ -2839,43 +2857,6 @@ function collectHeadingToc(container, idPrefix) {
   return toc;
 }
 
-function buildMarkdownSource(markdown, idPrefix) {
-  const pre = document.createElement('pre');
-  pre.className = 'md-source-view';
-  const toc = [];
-  const lines = String(markdown ?? '').split('\n');
-  let inFence = false;
-  lines.forEach((line, index) => {
-    if (index > 0) pre.appendChild(document.createTextNode('\n'));
-    const fence = line.trim().match(/^(```+|~~~+)/);
-    if (fence) inFence = !inFence;
-    const heading = !inFence && line.match(/^(#{1,6})[ \t]+(.+?)\s*#*\s*$/);
-    if (heading) {
-      const span = document.createElement('span');
-      const depth = heading[1].length;
-      span.id = `${idPrefix}-src-${toc.length + 1}`;
-      span.dataset.headingLevel = String(depth);
-      span.textContent = line;
-      pre.appendChild(span);
-      const label = heading[2].replace(/[*_`~]/g, '').trim();
-      toc.push({
-        id: span.id,
-        label,
-        fullTitle: label,
-        level: Math.min(3, depth),
-        depth,
-        isTurn: false,
-      });
-    } else {
-      pre.appendChild(document.createTextNode(line));
-    }
-  });
-  if (!toc.length) {
-    appendLeadOutlineItem(toc, pre, { anchorId: `${idPrefix}-src-lead`, level: 1, seenIds: new Set() });
-  }
-  return { node: pre, toc };
-}
-
 function renderMarkdownInto(host) {
   const markdown = host._mdSource || '';
   const baseDir = host._mdBaseDir || '';
@@ -2885,6 +2866,9 @@ function renderMarkdownInto(host) {
     const built = buildMarkdownSource(markdown, host._mdPrefix || 'md');
     host.appendChild(built.node);
     installHeadingFoldsDeep(built.node);
+    if (!built.toc.length) {
+      appendLeadOutlineItem(built.toc, built.node, { anchorId: `${host._mdPrefix || 'md'}-src-lead`, level: 1, seenIds: new Set() });
+    }
     return built.toc;
   }
 
@@ -2951,6 +2935,12 @@ function textOffsetInRoot(root, node, offset) {
   return null;
 }
 
+function isAnchorChrome(node) {
+  const el = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  if (!el?.closest) return false;
+  return Boolean(el.closest('button, summary, .table-card-header, .code-card-header, .code-card-actions, .md-fold, .session-ribbon, .disclosure-trigger, .process-fold-trigger, .live-stream-slot'));
+}
+
 function captureViewportAnchor(scrollEl, contentEl) {
   if (!scrollEl || !contentEl) return null;
   const max = Math.max(1, scrollEl.scrollHeight - scrollEl.clientHeight);
@@ -2960,9 +2950,12 @@ function captureViewportAnchor(scrollEl, contentEl) {
   const x = Math.min(Math.max(content.left + 28, view.left + 12), view.right - 12);
   const y = view.top + view.height / 2;
   let offset = null;
-  for (const dy of [0, -36, 36, -84, 84]) {
-    const hit = caretAtPoint(x, y + dy);
-    offset = hit ? textOffsetInRoot(contentEl, hit.node, hit.offset) : null;
+  for (const dy of [0, -32, 32, -72, 72, -140, 140, -240, 240, -360, 360]) {
+    const yy = y + dy;
+    if (yy < view.top + 8 || yy > view.bottom - 8) continue;
+    const hit = caretAtPoint(x, yy);
+    if (!hit || isAnchorChrome(hit.node)) continue;
+    offset = textOffsetInRoot(contentEl, hit.node, hit.offset);
     if (offset != null) break;
   }
   const probe = offset == null ? '' : anchorProbe(contentEl.textContent || '', offset);
@@ -3057,14 +3050,23 @@ function setMarkdownSourceMode(source) {
   const next = Boolean(source);
   if (next === state.mdSource) return;
   const surfaces = listMarkdownSurfaces();
+  const sessionScroll = el('reader-scroll');
+  const sessionHost = el('reader-column');
+  const sessionIsTranscript = state.mode === 'sessions' && sessionHost && !sessionHost.querySelector('[data-md-stage]');
+  const sessionAnchor = sessionIsTranscript ? captureViewportAnchor(sessionScroll, sessionHost) : null;
   const anchors = surfaces.map((item) => captureViewportAnchor(item.scrollEl, item.host));
   state.mdSource = next;
+  setTranscriptSourceMode(next);
   try { localStorage.setItem('amp-md-source', next ? '1' : '0'); } catch {}
   surfaces.forEach((item, index) => {
     const toc = renderMarkdownInto(item.host);
     if (item.updateToc) renderToc(toc);
     restoreViewportAnchor(item.scrollEl, item.host, anchors[index]);
   });
+  if (sessionIsTranscript && transcriptRenderer?.lastView) {
+    transcriptRenderer._rerenderCurrent();
+    restoreViewportAnchor(sessionScroll, sessionHost, sessionAnchor);
+  }
   syncMarkdownViewControls();
 }
 
@@ -4596,6 +4598,7 @@ function updateModeButtons() {
   } else {
     renderCliToolsDrawer();
   }
+  syncMarkdownViewControls();
 }
 
 function exportCurrentMarkdown() {
@@ -5015,6 +5018,8 @@ async function bootstrap() {
       }
     },
   });
+
+  setTranscriptSourceMode(state.mdSource);
 
   const mdCallbacks = {
     onOpenLocalLink: (rawHref, baseDir, previewMode = 'popup') => {

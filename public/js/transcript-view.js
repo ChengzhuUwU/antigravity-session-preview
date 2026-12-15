@@ -1,5 +1,5 @@
 import { getLang, t } from './i18n.js';
-import { escapeHtml, isPreviewableFilePath, outlineLeadLabel, renderMarkdownHtml, enhanceMarkdownDom, installHeadingFoldsDeep } from './markdown.js';
+import { buildMarkdownSource, escapeHtml, isPreviewableFilePath, outlineLeadLabel, renderMarkdownHtml, enhanceMarkdownDom, installHeadingFoldsDeep } from './markdown.js';
 import { APPLE_SPINNER_SVG } from './doc-viewers.js';
 
 const CHEVRON_SVG = `<svg class="chevron-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>`;
@@ -117,6 +117,17 @@ export function formatTurnPlainText(turn, labels = {}) {
     blocks.push(response);
   }
   return blocks.join('\n\n');
+}
+
+let transcriptSourceMode = false;
+
+export function setTranscriptSourceMode(on) {
+  transcriptSourceMode = Boolean(on);
+}
+
+function renderProseHtml(text, { baseDir } = {}) {
+  if (!transcriptSourceMode) return renderMarkdownHtml(text, { baseDir });
+  return `<pre class="md-source-view">${escapeHtml(String(text ?? ''))}</pre>`;
 }
 
 function copyWithTextarea(text) {
@@ -371,9 +382,9 @@ function buildProcessItemNode(item, { theme, baseDir, expandedState }) {
         <span class="thinking-preview">${escapeHtml(item.firstLine || `${item.wordCount} words`)}</span>
         <span style="font-size:0.71rem;color:var(--text-faint);flex-shrink:0;">${item.wordCount}w</span>
       </button>
-      <div class="thinking-body assistant-markdown">${open ? renderMarkdownHtml(item.text, { baseDir }) : ''}</div>
+      <div class="thinking-body assistant-markdown">${open ? renderProseHtml(item.text, { baseDir }) : ''}</div>
     `;
-    card._lazyContent = () => renderMarkdownHtml(item.text, { baseDir });
+    card._lazyContent = () => renderProseHtml(item.text, { baseDir });
     if (open) {
       const body = card.querySelector('.thinking-body');
       body.dataset.hydrated = 'true';
@@ -458,7 +469,7 @@ function buildProcessItemNode(item, { theme, baseDir, expandedState }) {
     // Intermediate progress note emitted mid-execution before final reply
     const noteEl = document.createElement('div');
     noteEl.className = 'process-intermediate-note assistant-markdown';
-    noteEl.innerHTML = renderMarkdownHtml(item.text, { baseDir });
+    noteEl.innerHTML = renderProseHtml(item.text, { baseDir });
     enhanceMarkdownDom(noteEl, theme);
     return noteEl;
   }
@@ -482,9 +493,9 @@ function buildProcessItemNode(item, { theme, baseDir, expandedState }) {
         <span class="thinking-label">${escapeHtml(item.title)}</span>
         <span class="thinking-preview">System context</span>
       </button>
-      <div class="thinking-body assistant-markdown">${open ? renderMarkdownHtml(item.text, { baseDir }) : ''}</div>
+      <div class="thinking-body assistant-markdown">${open ? renderProseHtml(item.text, { baseDir }) : ''}</div>
     `;
-    card._lazyContent = () => renderMarkdownHtml(item.text, { baseDir });
+    card._lazyContent = () => renderProseHtml(item.text, { baseDir });
     if (open) {
       const body = card.querySelector('.thinking-body');
       body.dataset.hydrated = 'true';
@@ -539,6 +550,16 @@ function streamMarkdownIntoNode(mdEl, fullText, { baseDir, theme /* , instant = 
   }
   mdEl._streamRevealed = safeText.length;
   mdEl.classList.remove('is-streaming-md');
+  if (transcriptSourceMode) {
+    mdEl.innerHTML = '';
+    mdEl.classList.add('is-source-md');
+    const prefix = mdEl.dataset.stepIndex ? `step-${mdEl.dataset.stepIndex}` : 'reply';
+    const built = buildMarkdownSource(safeText, prefix);
+    mdEl.appendChild(built.node);
+    installHeadingFoldsDeep(built.node);
+    return;
+  }
+  mdEl.classList.remove('is-source-md');
   mdEl.innerHTML = renderMarkdownHtml(safeText, { baseDir });
   enhanceMarkdownDom(mdEl, theme);
 
@@ -664,7 +685,7 @@ function buildDecisionCardElement(item, { baseDir, theme }) {
 
   let bodyHtml = '';
   if (isPlan) {
-    const planHtml = item.planMarkdown ? renderMarkdownHtml(item.planMarkdown, { baseDir }) : '';
+    const planHtml = item.planMarkdown ? renderProseHtml(item.planMarkdown, { baseDir }) : '';
     if (isWaiting) {
       bodyHtml = planHtml
         ? `<div class="decision-plan-preview assistant-markdown">${planHtml}</div>`
@@ -769,6 +790,10 @@ function surfaceItemKey(item) {
   return item.kind === 'decision' ? item.id : `md-${item.stepIndex}`;
 }
 
+function surfaceModeSignature(item) {
+  return `${surfaceItemSignature(item)}:${transcriptSourceMode ? 'src' : 'md'}`;
+}
+
 function surfaceItemSignature(item) {
   if (item.kind === 'decision') {
     return `dec:${item.id}:${item.status}:${item.durationMs || 0}:${(item.rawAnswer || '').length}:${item.errorMsg || ''}:${getLang()}`;
@@ -835,7 +860,7 @@ function buildTurnElement(turn, { theme, baseDir, expandedState, isTurnRunning, 
     ? `${isTurnWaitingDecision ? 'wait' : (hookState?.phase || '')}:${hookState?.toolName || ''}:${liveTaskLog?.size || 0}`
     : '';
   const stateTag = isTurnWaitingDecision ? 'wait' : (isTurnRunning ? 'run' : (isTurnInterrupted ? 'canceled' : 'done'));
-  el.dataset.signature = `${turnSignature(turn)}:${stateTag}:${liveSig}:${baseDir}:${getLang()}`;
+  el.dataset.signature = `${turnSignature(turn)}:${stateTag}:${liveSig}:${baseDir}:${getLang()}:${transcriptSourceMode ? 'src' : 'md'}`;
 
   const promptText = turn.user?.request || '';
   el.dataset.promptPreview = turn.kind === 'schedule' ? '' : cleanTocSnippet(promptText, 18);
@@ -982,7 +1007,7 @@ function buildTurnElement(turn, { theme, baseDir, expandedState, isTurnRunning, 
     if (item.kind === 'decision') {
       const decEl = buildDecisionCardElement(item, { baseDir, theme });
       decEl.dataset.surfaceKey = sKey;
-      decEl.dataset.surfaceSig = surfaceItemSignature(item);
+      decEl.dataset.surfaceSig = surfaceModeSignature(item);
       el.appendChild(decEl);
     } else {
       const mdEl = document.createElement('div');
@@ -991,7 +1016,7 @@ function buildTurnElement(turn, { theme, baseDir, expandedState, isTurnRunning, 
       mdEl.dataset.stepIndex = String(item.stepIndex);
       const animateThis = Boolean(isLiveUpdate && i === surfaceItems.length - 1);
       streamMarkdownIntoNode(mdEl, item.text, { baseDir, theme, instant: !animateThis, onStreamTick });
-      mdEl.dataset.surfaceSig = surfaceItemSignature(item);
+      mdEl.dataset.surfaceSig = surfaceModeSignature(item);
       el.appendChild(mdEl);
     }
   }
@@ -1037,7 +1062,7 @@ function patchProcessBodyInPlace(bodyEl, processItems, { theme, baseDir, expande
   let prevCursor = null;
   for (let idx = 0; idx < processItems.length; idx++) {
     const pItem = processItems[idx];
-    const sig = processItemSignature(pItem);
+    const sig = `${processItemSignature(pItem)}:${transcriptSourceMode ? 'src' : 'md'}`;
     const existing = existingById.get(pItem.id);
 
     if (existing && existing.dataset.procItemSig === sig) {
@@ -1201,7 +1226,7 @@ function patchTurnElementInPlace(existingEl, turn, { theme, baseDir, expandedSta
   for (let i = 0; i < surfaceItems.length; i++) {
     const item = surfaceItems[i];
     const sKey = surfaceItemKey(item);
-    const nextSig = surfaceItemSignature(item);
+    const nextSig = surfaceModeSignature(item);
     let node = existingSurfaceByKey.get(sKey);
 
     if (item.kind === 'decision') {
@@ -2006,7 +2031,7 @@ export class TranscriptRenderer {
         ? `${isTurnWaitingDecision ? 'wait' : (hookState?.phase || '')}:${hookState?.toolName || ''}:${liveTaskLog?.size || 0}`
         : '';
       const stateTag = isTurnWaitingDecision ? 'wait' : (isTurnRunning ? 'run' : (isTurnInterrupted ? 'canceled' : 'done'));
-      const sig = `${turnSignature(turn)}:${stateTag}:${liveSig}:${this.baseDir}:${getLang()}`;
+      const sig = `${turnSignature(turn)}:${stateTag}:${liveSig}:${this.baseDir}:${getLang()}:${transcriptSourceMode ? 'src' : 'md'}`;
       const existing = existingById.get(turn.id);
       if (existing && existing.dataset.signature === sig) {
         continue;
@@ -2064,7 +2089,7 @@ export class TranscriptRenderer {
         items.push({ id: turnEl.id, label, fullTitle, level: 0, isTurn: true });
       }
       turnEl.querySelectorAll(':scope > .assistant-markdown').forEach((mdEl, mdIdx) => {
-        const headings = mdEl.querySelectorAll('h1, h2, h3, h4, h5, h6');
+        const headings = mdEl.querySelectorAll('h1, h2, h3, h4, h5, h6, .md-source-view [data-heading-level]');
         if (!headings.length) {
           appendLeadOutlineItem(items, mdEl, {
             anchorId: `${turnEl.id}-lead-${mdEl.dataset.stepIndex || mdIdx}`,
@@ -2080,9 +2105,12 @@ export class TranscriptRenderer {
             h.id = `${turnEl.id}-${baseSlug}`;
           }
           seenIds.add(h.id);
-          const depth = Number(h.tagName.slice(1)) || 1;
+          const depth = /^H[1-6]$/.test(h.tagName || '')
+            ? Number(h.tagName.slice(1))
+            : (Number(h.dataset.headingLevel) || 1);
           const level = Math.min(3, depth);
-          const txt = h.textContent.replace(/\s+/g, ' ').trim();
+          const raw = h.textContent.replace(/\s+/g, ' ').trim();
+          const txt = h.dataset.headingLevel ? raw.replace(/^#{1,6}\s+/, '').replace(/[*_`~]/g, '').trim() : raw;
           items.push({ id: h.id, label: txt, fullTitle: txt, level, depth, isTurn: false });
         });
       });

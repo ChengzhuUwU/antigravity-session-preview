@@ -71,6 +71,11 @@
         </div>
 
         <div class="topbar-right">
+          <div id="reader-md-view" class="prefs-seg-group hidden" data-md-view-toggle="reader" data-i18n-title="mdViewTip" title="Switch between rendered Markdown and the source text"></div>
+          <div class="fold-all-bar" role="group" aria-label="Heading sections">
+            <button type="button" data-fold-all="collapse" data-i18n="foldAllBtn" data-i18n-title="foldAllTip" title="Collapse every heading section">Collapse all</button>
+            <button type="button" data-fold-all="expand" data-i18n="expandAllBtn" data-i18n-title="expandAllTip" title="Expand every heading section">Expand all</button>
+          </div>
           <div id="tools-dropdown-wrap" class="theme-dropdown-wrap">
             <button id="tools-btn" class="pill-btn" type="button" data-i18n-title="toolsTip" title="CLI Session Tools (/btw, /context, /usage)">
               <span data-i18n="toolsBtn">Tools</span>
@@ -114,10 +119,6 @@
 
       <div class="content-stage">
         <div id="reader-scroll" class="reader-scroll">
-          <div class="fold-all-bar preview-fold-bar" role="group" aria-label="Heading sections">
-            <button type="button" data-fold-all="collapse" data-i18n="foldAllBtn" data-i18n-title="foldAllTip" title="Collapse every heading section">Collapse all</button>
-            <button type="button" data-fold-all="expand" data-i18n="expandAllBtn" data-i18n-title="expandAllTip" title="Expand every heading section">Expand all</button>
-          </div>
           <div id="reader-column" class="reader-column">
             <div class="empty-state">
               <strong data-i18n="readyTitle">Session Preview Ready</strong>
