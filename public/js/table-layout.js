@@ -3,10 +3,7 @@
  * Stage 1 picks a convex balance of wrapping and leftover space.
  * Stage 2 drops width that does not add lines, then spends leftover
  * pane width on the columns that are keeping a row tall.
- * Cells that still wrap past the fold threshold are marked for the reader.
  */
-
-import { t } from './i18n.js';
 
 const CJK_CLOSING_PUNCTUATION = new Set([
   '，', '。', '！', '？', '；', '：', '、', '）', '》', '」', '』', '】',
@@ -266,7 +263,6 @@ export function optimizeTableColumnWidths(rows, options = {}) {
       estimatedRowLineCounts: [],
       estimatedTotalHeight: 0,
       requiresHorizontalScroll: false,
-      outlierCells: [],
     };
   }
 
@@ -278,7 +274,6 @@ export function optimizeTableColumnWidths(rows, options = {}) {
   const compactness = options.compactness ?? 0.12;
   const headerRowCount = options.headerRowCount ?? 1;
   const headerWrapPenalty = options.headerWrapPenalty ?? 2.5;
-  const foldLineThreshold = options.foldLineThreshold ?? 5;
   const measure = options.measureText ?? defaultHeuristicMeasureText;
   const alphaPerPx = compactness / Math.max(1, lineHeight);
 
@@ -477,19 +472,6 @@ export function optimizeTableColumnWidths(rows, options = {}) {
   const columnContentWidths = colWidths.map((width) => Math.round(width * 10) / 10);
   const columnBorderBoxWidths = columnContentWidths.map((width) => Math.round((width + cellPadding) * 10) / 10);
   const totalTableWidth = Math.round(columnBorderBoxWidths.reduce((acc, width) => acc + width, 0) * 10) / 10;
-  const outlierCells = [];
-  for (let r = 0; r < numRows; r += 1) {
-    for (let c = 0; c < numCols; c += 1) {
-      if (cellLines[r][c] > foldLineThreshold) {
-        outlierCells.push({
-          row: r,
-          col: c,
-          lineCount: cellLines[r][c],
-          naturalWidth: Math.round(grid[r][c].naturalWidth),
-        });
-      }
-    }
-  }
   const totalLines = rowHeights.reduce((acc, height) => acc + height, 0);
   return {
     columnBorderBoxWidths,
@@ -498,7 +480,6 @@ export function optimizeTableColumnWidths(rows, options = {}) {
     estimatedRowLineCounts: rowHeights.slice(),
     estimatedTotalHeight: totalLines * lineHeight,
     requiresHorizontalScroll,
-    outlierCells,
   };
 }
 
@@ -517,7 +498,6 @@ function plainCellText(cell) {
       return;
     }
     if (node.nodeType !== 1) return;
-    if (node.classList?.contains('cell-fold-btn')) return;
     if (node.tagName === 'BR') {
       out += '\n';
       return;
@@ -534,21 +514,12 @@ function clearFitChrome(card) {
   card.querySelector('colgroup[data-optimized]')?.remove();
   const table = card.querySelector('table');
   if (table) table.style.width = '';
-  card.querySelectorAll('.cell-fold-btn').forEach((button) => button.remove());
-  card.querySelectorAll('.cell-fold').forEach((fold) => {
-    const parent = fold.parentElement;
-    if (!parent) return;
-    while (fold.firstChild) parent.insertBefore(fold.firstChild, fold);
-    fold.remove();
-    parent.classList.remove('has-cell-fold');
-  });
 }
 
 function readMatrix(table) {
   return [...table.rows].map((row) => [...row.cells].map((cell) => ({
     text: plainCellText(cell),
     isHeader: cell.tagName === 'TH',
-    foldOpen: cell.dataset.foldOpen === '1',
   })));
 }
 
@@ -583,26 +554,6 @@ function measureTable(table) {
   };
 }
 
-function applyOutlierFolds(table, outlierCells, matrix) {
-  const rows = [...table.rows];
-  for (const hint of outlierCells) {
-    const cell = rows[hint.row]?.cells[hint.col];
-    const source = matrix[hint.row]?.[hint.col];
-    if (!cell || !source) continue;
-    const fold = document.createElement('div');
-    fold.className = source.foldOpen ? 'cell-fold' : 'cell-fold is-clamped';
-    while (cell.firstChild) fold.appendChild(cell.firstChild);
-    cell.appendChild(fold);
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'code-mini-btn cell-fold-btn';
-    button.dataset.action = 'toggle-cell-fold';
-    button.textContent = source.foldOpen ? t('cellFoldLess') : t('cellFoldMore');
-    cell.appendChild(button);
-    cell.classList.add('has-cell-fold');
-  }
-}
-
 function layoutTableCard(card, force) {
   if (!card || card._fitting) return;
   const table = card.querySelector('table');
@@ -624,8 +575,7 @@ function layoutTableCard(card, force) {
 
   card._fitting = true;
   try {
-    const matrix = readMatrix(table);
-    const rows = matrix.map((row) => row.map((cell) => ({ text: cell.text, isHeader: cell.isHeader })));
+    const rows = readMatrix(table);
     if (rows.length === 0 || rows[0].length === 0) return;
     clearFitChrome(card);
     const measured = measureTable(table);
@@ -651,21 +601,7 @@ function layoutTableCard(card, force) {
     card.classList.add('cols-optimized');
     if (layout.requiresHorizontalScroll) card.classList.add('needs-h-scroll');
     else card.classList.remove('needs-h-scroll');
-    applyOutlierFolds(table, layout.outlierCells, matrix);
     card._fitAppliedWidth = paneWidth;
-    window.requestAnimationFrame(() => {
-      if (!card.isConnected) return;
-      card.querySelectorAll('.has-cell-fold').forEach((cell) => {
-        const fold = cell.querySelector('.cell-fold');
-        if (!fold?.classList.contains('is-clamped')) return;
-        if (fold.scrollHeight <= fold.clientHeight + 2) {
-          while (fold.firstChild) cell.insertBefore(fold.firstChild, fold);
-          fold.remove();
-          cell.querySelector('.cell-fold-btn')?.remove();
-          cell.classList.remove('has-cell-fold');
-        }
-      });
-    });
   } finally {
     card._fitting = false;
   }
@@ -691,14 +627,4 @@ export function relayoutMarkdownTables(root, { force = false } = {}) {
     ? [root]
     : root.querySelectorAll('.table-card');
   for (const card of cards) layoutTableCard(card, force);
-}
-
-export function toggleCellFold(button) {
-  const cell = button?.closest?.('td, th');
-  const fold = cell?.querySelector('.cell-fold');
-  if (!cell || !fold) return;
-  const willOpen = fold.classList.contains('is-clamped');
-  fold.classList.toggle('is-clamped', !willOpen);
-  cell.dataset.foldOpen = willOpen ? '1' : '0';
-  button.textContent = willOpen ? t('cellFoldLess') : t('cellFoldMore');
 }

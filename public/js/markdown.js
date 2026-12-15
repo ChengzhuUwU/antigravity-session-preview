@@ -5,7 +5,7 @@
 // - CJK bold punctuation compatibility + KaTeX math + Obsidian/GitHub callouts + lazy Mermaid
 
 import { getLang, t } from './i18n.js';
-import { relayoutMarkdownTables, toggleCellFold } from './table-layout.js';
+import { relayoutMarkdownTables } from './table-layout.js';
 
 export { relayoutMarkdownTables };
 
@@ -1586,11 +1586,6 @@ export function attachCodeCardInteractions(root, { onOpenLocalLink, onOpenConver
     const btn = e.target.closest('.code-mini-btn');
     if (!btn) return;
     const action = btn.dataset.action;
-
-    if (action === 'toggle-cell-fold') {
-      toggleCellFold(btn);
-      return;
-    }
 
     if (action === 'copy-table') {
       const tableCard = btn.closest('.table-card');

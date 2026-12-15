@@ -2094,7 +2094,7 @@ test('uniform table columns stay near each other instead of collapsing to the mi
   });
   assert.ok(Math.abs(widthRatio - naturalRatio) < 0.08, `columns lost their proportion: ${widths.join(',')} vs ${natural.map((n) => n.toFixed(1)).join(',')}`);
   assert.ok(Math.abs(layout.totalTableWidth - 900) < 2, `table did not fill the pane: ${layout.totalTableWidth}`);
-  assert.equal(layout.outlierCells.length, 0);
+  assert.deepEqual(layout.estimatedRowLineCounts, [1, 1, 1]);
 });
 
 test('a short table grows to the pane when every column already fits', () => {

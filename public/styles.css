@@ -1075,9 +1075,7 @@ html, body {
   background: var(--accent-soft);
 }
 
-/* A link and its sidebar pill sit on separate lines inside a table cell.
-   Side-by-side they are wider than a fitted column, and line-clamp then
-   paints the pill over the filename and into the next cell. */
+/* Stack the link and sidebar pill so both fit inside a narrow table column. */
 .table-card :is(td, th) {
   overflow: hidden;
   min-width: 0;
@@ -1780,16 +1778,6 @@ html[data-tables="expand"] .table-card:not(.force-compact) td,
   white-space: normal;
   word-break: normal;
   overflow-wrap: break-word;
-}
-
-.table-card.cols-optimized .cell-fold.is-clamped {
-  display: block;
-  max-height: 7.75em;
-  overflow: hidden;
-}
-
-.table-card.cols-optimized .cell-fold-btn {
-  margin-top: 4px;
 }
 
 .assistant-markdown th,
