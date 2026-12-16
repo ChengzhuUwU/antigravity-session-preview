@@ -4,7 +4,29 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <script>
-    if (new URLSearchParams(location.search).get('popout')) document.documentElement.classList.add('is-popout');
+    (() => {
+      const params = new URLSearchParams(location.search);
+      if (params.get('popout')) document.documentElement.classList.add('is-popout');
+      if (params.get('pdf')) document.documentElement.classList.add('is-pdf');
+      // A PDF page runs in a fresh browser profile. Copy the visible appearance
+      // from the requesting window so the printed document matches the preview.
+      const prefs = [
+        ['pdfTheme', 'amp-theme'],
+        ['pdfPalette', 'amp-palette'],
+        ['pdfLang', 'amp-lang'],
+        ['pdfSource', 'amp-md-source'],
+        ['pdfWidth', 'amp-width'],
+        ['pdfTables', 'amp-tables'],
+        ['pdfProse', 'amp-prose'],
+        ['pdfProseCjk', 'amp-prose-cjk'],
+      ];
+      try {
+        for (const [param, key] of prefs) {
+          const value = params.get(param);
+          if (value != null && value !== '') localStorage.setItem(key, value);
+        }
+      } catch {}
+    })();
   </script>
   <title>Antigravity Session Preview</title>
   <script src="/preload.js"></script>
@@ -104,6 +126,7 @@
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13.5h10M8 2.5v8.5M4.5 7.5L8 11l3.5-3.5"/></svg>
           </button>
           <button id="lock-session-btn" class="pill-btn hidden" type="button" data-i18n="lockSessionBtn" data-i18n-title="lockSessionTip" title="Lock preview session">🔒 Lock</button>
+          <button id="export-pdf-btn" class="pill-btn" type="button" data-i18n="exportPdfBtn" data-i18n-title="exportPdfTip" title="Export this preview as a multi-page PDF">Export PDF</button>
           <button id="export-btn" class="pill-btn primary" data-i18n="exportBtn" data-i18n-title="exportTip" title="Export clean Markdown">Export .md</button>
           <button id="toc-toggle-btn" class="pill-btn active" data-i18n="outlineBtn" data-i18n-title="outlineTip" title="Toggle Outline (O)">Outline</button>
         </div>

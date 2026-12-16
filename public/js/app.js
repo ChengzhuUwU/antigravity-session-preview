@@ -2009,6 +2009,8 @@ function isHookActivelyRunning(hookState) {
 }
 
 function connectSSE({ convId = '', previewId = '' } = {}) {
+  // A PDF page is a frozen snapshot. Live updates would move content while printing.
+  if (isPdfPage()) return;
   if (state.eventSource) {
     state.eventSource.close();
     state.eventSource = null;
@@ -3615,6 +3617,10 @@ function isPopoutPage() {
   return document.documentElement.classList.contains('is-popout');
 }
 
+function isPdfPage() {
+  return document.documentElement.classList.contains('is-pdf');
+}
+
 function popoutWindowName(kind, key) {
   if (kind === 'tools') return 'amp-tools';
   let hash = 0;
@@ -4661,6 +4667,74 @@ function exportCurrentMarkdown() {
   URL.revokeObjectURL(a.href);
 }
 
+function pdfFilenameFromState() {
+  const fallback = state.mode === 'docs' ? 'document' : 'session';
+  const title = (el('doc-title')?.textContent || fallback).trim().slice(0, 100);
+  const safe = title.replace(/[\\/:*?"<>|]+/g, '_').replace(/^\.+/, '').replace(/\s+/g, ' ').trim();
+  return `${safe || fallback}.pdf`;
+}
+
+async function exportCurrentPdf() {
+  const btn = el('export-pdf-btn');
+  if (!btn) return;
+  let payload = null;
+  if (state.mode === 'sessions' && state.activeConvId) {
+    payload = { kind: 'session', conv: state.activeConvId, flavor: state.flavor || '' };
+  } else if (state.mode === 'docs' && state.activePreviewId) {
+    // PDF / Office / media are already rendered files, not pages to paginate.
+    if (state.currentCustomDoc?.parsed?.mode === 'media') {
+      showToast(t('exportPdfUnsupported'), true);
+      return;
+    }
+    payload = { kind: 'preview', preview: state.activePreviewId };
+  }
+  if (!payload) {
+    showToast(t('exportPdfUnsupported'), true);
+    return;
+  }
+  payload.filename = pdfFilenameFromState();
+  payload.prefs = {
+    theme: state.theme,
+    palette: state.palette,
+    lang: getLang(),
+    source: state.mdSource ? '1' : '0',
+    width: state.width,
+    tables: state.tables,
+    prose: state.prose,
+    proseCjk: state.proseCjk || '',
+  };
+
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t('exportPdfWorking');
+  try {
+    const res = await apiFetch('/api/export-pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = payload.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast(t('exportPdfDone'));
+  } catch (err) {
+    showToast(t('exportPdfFailed', { error: err.message }), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
 function clearFindHighlights() {
   el('reader-column')?.querySelectorAll('mark.find-hit').forEach((m) => {
     m.replaceWith(document.createTextNode(m.textContent));
@@ -4883,6 +4957,60 @@ async function commitDocRename(docId, newTitle) {
   } else {
     renderSidebarList();
   }
+}
+
+/**
+ * Prepares the page that the headless browser prints. The reader is a height-bounded
+ * scroller on screen; for PDF every turn must be mounted and every reading fold open,
+ * otherwise the output would stop at the viewport or hide whole turns.
+ */
+async function preparePdfPage() {
+  if (!isPdfPage()) return;
+  const scroll = el('reader-scroll');
+  const column = el('reader-column');
+  if (scroll && column) {
+    const title = el('doc-title')?.textContent?.trim() || 'Antigravity Session Preview';
+    const sourcePath = el('doc-source-path')?.textContent?.trim() || '';
+    const firstHeading = column.querySelector('.assistant-markdown h1');
+    const titleRepeats = firstHeading?.textContent?.replace(/\s+/g, ' ').trim() === title;
+    if (!titleRepeats || sourcePath) {
+      const header = document.createElement('div');
+      header.className = 'pdf-document-header';
+      header.innerHTML = `${titleRepeats ? '' : `<h1>${escapeHtml(title)}</h1>`}${sourcePath ? `<div class="pdf-document-path">${escapeHtml(sourcePath)}</div>` : ''}`;
+      scroll.insertBefore(header, column);
+    }
+  }
+
+  // Mount every earlier turn. Each toggle re-renders, so ask for the next closed one.
+  let guard = 0;
+  while (transcriptRenderer && guard++ < 24) {
+    const closed = column?.querySelector('.turn-section-header.is-history[data-open="false"]');
+    if (!closed) break;
+    transcriptRenderer.toggleHistorySection(closed.dataset.historySection);
+  }
+
+  setAllHeadingFolds(false);
+  column?.querySelectorAll('details').forEach((node) => {
+    if (node.closest('.disclosure-card')) return;
+    node.open = true;
+  });
+
+  // Mermaid renders asynchronously after the Markdown is inserted.
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const cards = [...(column?.querySelectorAll('.mermaid-card') || [])];
+    if (cards.every((card) => card.dataset.mermaidRendered === 'true')) break;
+    await new Promise((resolveWait) => setTimeout(resolveWait, 120));
+  }
+
+  const images = [...(column?.querySelectorAll('img') || [])].filter((img) => !img.complete);
+  await Promise.all(images.map((img) => new Promise((resolveImage) => {
+    img.addEventListener('load', resolveImage, { once: true });
+    img.addEventListener('error', resolveImage, { once: true });
+    setTimeout(resolveImage, 5000);
+  })));
+
+  document.documentElement.dataset.pdfReady = '1';
 }
 
 async function loadInitialWorkspaceContent() {
@@ -5589,6 +5717,12 @@ async function bootstrap() {
 
   el('sync-btn')?.addEventListener('click', manualSync);
   el('export-btn')?.addEventListener('click', exportCurrentMarkdown);
+  const exportPdfBtn = el('export-pdf-btn');
+  if (exportPdfBtn) {
+    const pdfUnavailable = isSidecar || window.location.protocol === 'plugin:';
+    exportPdfBtn.classList.toggle('hidden', pdfUnavailable);
+    exportPdfBtn.addEventListener('click', exportCurrentPdf);
+  }
   document.addEventListener('click', (e) => {
     const viewBtn = e.target.closest('[data-md-view]');
     if (!viewBtn) return;
@@ -6153,6 +6287,7 @@ async function bootstrap() {
   }
 
   await loadInitialWorkspaceContent();
+  if (isPdfPage()) await preparePdfPage();
 }
 
 async function startPopout() {

@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, watch, writeFileSync } from 'node:fs';
+import { closeSync, createReadStream, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -19,7 +20,7 @@ import {
 import { CustomPreviewStore } from './custom-preview.mjs';
 import { PreviewAuthManager } from './auth.mjs';
 import { convertOfficeFileToPdfCached, resolveCachedOfficePdfByName } from './office-convert.mjs';
-import { resolveNativeFilePicker, runNativeFilePicker } from './file-picker.mjs';
+import { commandOnPath, resolveNativeFilePicker, runNativeFilePicker } from './file-picker.mjs';
 import { SavedTurnStore } from './saved-turns.mjs';
 
 const HERE = resolve(fileURLToPath(import.meta.url), '..');
@@ -504,6 +505,134 @@ export function spawnAppWindow(url, box = {}) {
   const child = spawn(opener, [url], { detached: true, stdio: 'ignore' });
   child.unref();
   return { launchedWith: opener, mode: 'browser' };
+}
+
+const HEADLESS_BROWSER_CANDIDATES = {
+  win32: [
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    join(process.env.LOCALAPPDATA || '', 'Google\\Chrome\\Application\\chrome.exe'),
+  ],
+  darwin: [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  ],
+  linux: [
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/snap/bin/chromium',
+  ],
+};
+
+export function findHeadlessBrowser({ platform = process.platform, exists = existsSync, env = process.env } = {}) {
+  const direct = (HEADLESS_BROWSER_CANDIDATES[platform] || []).find((candidate) => candidate && exists(candidate));
+  if (direct) return direct;
+  const names = platform === 'win32'
+    ? ['msedge.exe', 'chrome.exe']
+    : (platform === 'darwin'
+      ? ['Google Chrome', 'Microsoft Edge', 'Chromium']
+      : ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge', 'microsoft-edge-stable']);
+  for (const name of names) {
+    if (commandOnPath(name, env, platform)) return name;
+  }
+  return '';
+}
+
+export function headlessPdfArgs(url, pdfPath, profileDir, { virtualTimeBudgetMs = 20000 } = {}) {
+  return [
+    '--headless=new',
+    '--disable-gpu',
+    '--disable-dev-shm-usage',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-extensions',
+    '--disable-sync',
+    '--disable-background-networking',
+    '--disable-component-update',
+    '--run-all-compositor-stages-before-draw',
+    `--virtual-time-budget=${Math.max(1000, Math.round(virtualTimeBudgetMs))}`,
+    '--no-pdf-header-footer',
+    `--user-data-dir=${profileDir}`,
+    `--print-to-pdf=${pdfPath}`,
+    url,
+  ];
+}
+
+export function pdfPageParams({ kind, conv, preview, flavor, prefs } = {}) {
+  const params = new URLSearchParams({ pdf: '1' });
+  if (kind === 'session' && conv) {
+    params.set('conv', conv);
+    if (flavor) params.set('flavor', flavor);
+  } else if (kind === 'preview' && preview) {
+    params.set('preview', preview);
+  } else {
+    return null;
+  }
+  const prefMap = [
+    ['theme', 'pdfTheme'],
+    ['palette', 'pdfPalette'],
+    ['lang', 'pdfLang'],
+    ['source', 'pdfSource'],
+    ['width', 'pdfWidth'],
+    ['tables', 'pdfTables'],
+    ['prose', 'pdfProse'],
+    ['proseCjk', 'pdfProseCjk'],
+  ];
+  if (prefs && typeof prefs === 'object') {
+    for (const [key, param] of prefMap) {
+      const value = prefs[key];
+      if (value == null) continue;
+      const text = String(value);
+      if (text.length <= 80) params.set(param, text);
+    }
+  }
+  return params;
+}
+
+export function sanitizePdfFilename(name) {
+  const base = String(name || '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '')
+    .slice(0, 120);
+  const withExt = /\.pdf$/i.test(base) ? base : `${base || 'preview'}.pdf`;
+  return withExt || 'preview.pdf';
+}
+
+function runHeadlessPdf(browser, url, pdfPath, profileDir, timeoutMs = 90000) {
+  return new Promise((resolveRun) => {
+    let settled = false;
+    let stderr = '';
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolveRun(result);
+    };
+    const child = spawn(browser, headlessPdfArgs(url, pdfPath, profileDir), {
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      finish({ ok: false, error: 'Timed out while rendering the PDF' });
+    }, timeoutMs);
+    child.stderr?.on('data', (chunk) => { stderr = `${stderr}${chunk.toString()}`.slice(-4000); });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      finish({ ok: false, error: err.message });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0 && existsSync(pdfPath)) finish({ ok: true });
+      else finish({ ok: false, error: `Headless browser exited with ${code}${stderr ? `: ${stderr.slice(-800)}` : ''}` });
+    });
+  });
 }
 
 function parseByteRangeHeader(rangeHeader, totalSize) {
@@ -1157,6 +1286,14 @@ export function createPreviewEngine({
 
     const authStatus = authManager.getStatus();
 
+    // A print/PDF page is opened as a fresh browser profile. Carrying the session
+    // token in its URL lets that first request plant the normal auth cookie, so the
+    // page's own API and asset requests authenticate too.
+    const queryAuthToken = url.searchParams.get('authToken') || '';
+    if (queryAuthToken && !tokenValidator && authManager.verifySessionToken(queryAuthToken)) {
+      res.setHeader('Set-Cookie', authManager.buildSetCookieHeader(queryAuthToken));
+    }
+
     if (req.method === 'GET' && pathname === '/api/health') {
       return sendJson(res, 200, {
         ok: true,
@@ -1614,6 +1751,43 @@ export function createPreviewEngine({
       }
       try {
         return pipeInlineFile(req, res, check.resolvedPath);
+      } catch (err) {
+        return sendJson(res, 500, { error: err.message });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/export-pdf') {
+      try {
+        const body = await readJsonBody(req, 64 * 1024);
+        const params = pdfPageParams(body);
+        if (!params) return sendJson(res, 400, { error: 'Nothing to export' });
+        const localPort = Number(req.socket?.localPort) || 0;
+        if (!localPort) return sendJson(res, 500, { error: 'Could not determine the preview port' });
+        const browser = findHeadlessBrowser();
+        if (!browser) return sendJson(res, 501, { error: 'No Chrome or Edge was found for PDF export' });
+        if (authStatus.authRequired) params.set('authToken', authManager.createSessionToken());
+        const workDir = mkdtempSync(join(tmpdir(), 'agy-pdf-'));
+        const pdfPath = join(workDir, 'preview.pdf');
+        try {
+          const pageUrl = `http://127.0.0.1:${localPort}/?${params.toString()}`;
+          const result = await runHeadlessPdf(browser, pageUrl, pdfPath, join(workDir, 'profile'));
+          if (!result.ok || !existsSync(pdfPath)) {
+            return sendJson(res, 500, { error: result.error || 'PDF generation failed' });
+          }
+          const bytes = readFileSync(pdfPath);
+          const filename = sanitizePdfFilename(body.filename);
+          const asciiName = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+          res.writeHead(200, {
+            'Content-Type': 'application/pdf',
+            'Content-Length': bytes.length,
+            'Content-Disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+            'Cache-Control': 'no-store',
+          });
+          res.end(bytes);
+          return;
+        } finally {
+          try { rmSync(workDir, { recursive: true, force: true }); } catch {}
+        }
       } catch (err) {
         return sendJson(res, 500, { error: err.message });
       }

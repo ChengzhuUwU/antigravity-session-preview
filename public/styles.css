@@ -5038,3 +5038,183 @@ html[data-theme="dark"] .pinned-folder > .project-folder-header .project-folder-
   overflow: hidden;
   background: #ffffff;
 }
+
+/* -------------------------------------------------------------------------
+ * PDF export / printing
+ * The reader is a viewport-height scroller on screen. A print or headless PDF
+ * must render the whole document, so fixed heights and scroll clipping are
+ * removed and only the reading column remains.
+ * ------------------------------------------------------------------------- */
+.pdf-document-header {
+  display: none;
+}
+
+@page {
+  size: A4;
+  margin: 14mm 12mm;
+}
+
+@media print {
+  html, body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: var(--bg-canvas) !important;
+  }
+
+  .sidebar,
+  .topbar,
+  #toc-drawer,
+  .toc-resizer,
+  #find-bar,
+  #float-layer,
+  #side-preview-pane,
+  #side-resizer,
+  #doc-hover-popover,
+  #paste-modal,
+  #image-modal,
+  #mermaid-modal,
+  #app-toast,
+  #toast-container,
+  #switch-toast,
+  #auth-lock-overlay,
+  .fold-all-bar,
+  .session-ribbon {
+    display: none !important;
+  }
+
+  .app-shell,
+  .main-workspace,
+  .content-stage {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    width: auto !important;
+    overflow: visible !important;
+  }
+
+  #reader-scroll {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  #reader-column {
+    display: block !important;
+    max-width: none !important;
+    width: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #reader-column .code-mini-btn,
+  #reader-column .user-prompt-toggle,
+  #reader-column .user-card-tools,
+  #reader-column .open-sidebar-pill,
+  #reader-column .md-fold {
+    display: none !important;
+  }
+
+  .pdf-document-header {
+    display: block !important;
+    margin: 0 0 16px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .pdf-document-header h1 {
+    margin: 0;
+    font-size: 1.3rem;
+    line-height: 1.35;
+    color: var(--text-main);
+  }
+
+  .pdf-document-path {
+    margin-top: 4px;
+    font-size: 0.74rem;
+    color: var(--text-faint);
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  .user-card[data-prompt-open="false"] .user-prompt-text {
+    display: block !important;
+    -webkit-line-clamp: unset !important;
+    line-clamp: unset !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .md-fold-section.is-collapsed > .md-fold-body {
+    display: block !important;
+  }
+
+  .turn-block {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  .assistant-markdown h1,
+  .assistant-markdown h2,
+  .assistant-markdown h3,
+  .assistant-markdown h4,
+  .assistant-markdown h5,
+  .assistant-markdown h6 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .mermaid-card,
+  .user-card,
+  .decision-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .code-card,
+  .table-card {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  .code-card pre,
+  .code-card code,
+  .md-source-view {
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere;
+  }
+
+  .table-card table {
+    width: 100% !important;
+  }
+
+  .table-card thead {
+    display: table-header-group;
+  }
+
+  .table-card tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .assistant-markdown img,
+  .pdf-document-header img {
+    max-width: 100% !important;
+    height: auto !important;
+  }
+
+  html,
+  body,
+  .assistant-markdown,
+  .code-card,
+  .table-card,
+  .mermaid-card,
+  .user-card,
+  .decision-card {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

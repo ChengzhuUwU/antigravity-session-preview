@@ -22,7 +22,7 @@ import {
   stripAnsi,
 } from '../server/custom-preview.mjs';
 import { PreviewAuthManager } from '../server/auth.mjs';
-import { appWindowLaunchArgs, classifyFile, hookPhaseIsRunning, isPopoutLaunchUrl, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, resolveWebPreviewFile, sessionActivityUpdatedAt, startStandaloneServer } from '../server/app.mjs';
+import { appWindowLaunchArgs, classifyFile, headlessPdfArgs, hookPhaseIsRunning, isPopoutLaunchUrl, pdfPageParams, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, resolveWebPreviewFile, sanitizePdfFilename, sessionActivityUpdatedAt, startStandaloneServer } from '../server/app.mjs';
 import { expandTableLineBreaks, formatMarkdownTable, mathPlaceholdersToSource, stripFontMarkup, tocFoldVisibility, tocItemHasChildren } from '../public/js/markdown.js';
 import {
   buildPickerLaunch,
@@ -2388,6 +2388,44 @@ test('native file picker chooses the OS dialog and hides a missing Linux tool', 
   });
   assert.equal(canceled.canceled, true);
   assert.equal(canceled.path, '');
+});
+
+test('PDF export builds a print page and a headless print command', () => {
+  const session = pdfPageParams({ kind: 'session', conv: 'conv-1', flavor: 'antigravity-cli' });
+  assert.equal(session.get('pdf'), '1');
+  assert.equal(session.get('conv'), 'conv-1');
+  assert.equal(session.get('flavor'), 'antigravity-cli');
+  const preview = pdfPageParams({ kind: 'preview', preview: 'doc-1' });
+  assert.equal(preview.get('preview'), 'doc-1');
+  assert.equal(pdfPageParams({ kind: 'preview' }), null);
+  const styled = pdfPageParams({
+    kind: 'session',
+    conv: 'conv-1',
+    prefs: { theme: 'dark', palette: 'slate', lang: 'zh', source: '1', width: 'wide', tables: 'expand', prose: 'serif', proseCjk: 'kai' },
+  });
+  assert.equal(styled.get('pdfTheme'), 'dark');
+  assert.equal(styled.get('pdfPalette'), 'slate');
+  assert.equal(styled.get('pdfLang'), 'zh');
+  assert.equal(styled.get('pdfSource'), '1');
+  assert.equal(styled.get('pdfWidth'), 'wide');
+  assert.equal(styled.get('pdfTables'), 'expand');
+  assert.equal(styled.get('pdfProse'), 'serif');
+  assert.equal(styled.get('pdfProseCjk'), 'kai');
+
+  const args = headlessPdfArgs(
+    'http://127.0.0.1:19420/?pdf=1&preview=doc-1',
+    'C:\\Temp\\out.pdf',
+    'C:\\Temp\\profile',
+    { virtualTimeBudgetMs: 5000 },
+  );
+  assert.equal(args[0], '--headless=new');
+  assert.ok(args.includes('--print-to-pdf=C:\\Temp\\out.pdf'));
+  assert.ok(args.includes('--user-data-dir=C:\\Temp\\profile'));
+  assert.ok(args.includes('--virtual-time-budget=5000'));
+  assert.ok(args.includes('--no-pdf-header-footer'));
+  assert.equal(args.at(-1), 'http://127.0.0.1:19420/?pdf=1&preview=doc-1');
+  assert.equal(sanitizePdfFilename('report: part 1/2?.pdf'), 'report_ part 1_2_.pdf');
+  assert.equal(sanitizePdfFilename(''), 'preview.pdf');
 });
 
 test('fullscreen diagram and image modals paint above preview windows', () => {
