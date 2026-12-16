@@ -5,7 +5,7 @@ All notable changes to **Antigravity Session Preview (`agy-session-preview`)** w
 ## [Unreleased]
 
 ### Added
-- **Export PDF**: A topbar button renders the current session or document through a hidden local Chrome/Edge and downloads a paginated A4 PDF. Every conversation turn and reading section is mounted for the capture, so collapsed history is included, and the file keeps the current theme, language, width, table mode, and Rendered / Source choice.
+- **Export PDF**: A topbar button renders the current session or document through a hidden local Chrome/Edge and downloads a paginated A4 PDF. Every conversation turn and reading section is mounted for the capture, so collapsed history is included, and the file keeps the current theme, language, width, table mode, and Rendered / Source choice. The same button appears in Markdown hyperlink preview windows, the right side preview, and the `/btw` window, exporting that surface's content.
 
 ### Fixed
 - **Fullscreen diagrams from a link preview**: The Mermaid fullscreen canvas and the image zoom lightbox now paint above floating and side preview windows, so opening a diagram from a hyperlink preview works instead of staying hidden behind it.

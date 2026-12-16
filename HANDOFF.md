@@ -162,6 +162,7 @@ When modifying the UI or docs, strictly preserve these explicit user design deci
    - While the reader is scrolled up, live updates must not move the boundary or the viewport. Collapsing keeps the segment header where it was on screen. The exception is a whole extra batch: once 35 newer turns have piled up, the boundary rolls forward so the mounted DOM cannot grow without limit.
 12. **Export PDF Is a Real Paginated File**:
    - The `Export PDF` topbar button posts to `/api/export-pdf`; the server opens `?pdf=1` in headless Chrome/Edge and returns an A4 PDF. Do not replace this with `window.print()`: the print dialog only captures the scroll viewport unless the print layout is used, and the user explicitly does not want the dialog.
+   - The Markdown hyperlink preview window and side pane expose the same button for a single file (`kind: 'file'`), and the `/btw` window exports its cards (`kind: 'btw'`). Those print pages load the file through `/api/file-info` or render the btw notes into the reading column; they must not fall back to the whole session.
    - PDF mode hides the app chrome, mounts every history segment, expands heading, prompt, and option folds, and waits for Mermaid and images. Keep `@media print` free of fixed heights and scroll clipping on `.app-shell`, `.content-stage`, and `#reader-scroll`.
    - The requesting window's theme, language, width, table mode, and Rendered / Source choice travel as `pdf*` query params and are restored before the app modules load, so the PDF matches the preview.
 

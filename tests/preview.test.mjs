@@ -2398,6 +2398,12 @@ test('PDF export builds a print page and a headless print command', () => {
   const preview = pdfPageParams({ kind: 'preview', preview: 'doc-1' });
   assert.equal(preview.get('preview'), 'doc-1');
   assert.equal(pdfPageParams({ kind: 'preview' }), null);
+  const file = pdfPageParams({ kind: 'file', filePath: 'C:\\docs\\note.md', base: 'C:\\docs' });
+  assert.equal(file.get('pdfFile'), 'C:\\docs\\note.md');
+  assert.equal(file.get('pdfBase'), 'C:\\docs');
+  const btw = pdfPageParams({ kind: 'btw', conv: 'conv-1', flavor: 'antigravity-cli' });
+  assert.equal(btw.get('pdfBtw'), '1');
+  assert.equal(btw.get('conv'), 'conv-1');
   const styled = pdfPageParams({
     kind: 'session',
     conv: 'conv-1',

@@ -563,13 +563,20 @@ export function headlessPdfArgs(url, pdfPath, profileDir, { virtualTimeBudgetMs 
   ];
 }
 
-export function pdfPageParams({ kind, conv, preview, flavor, prefs } = {}) {
+export function pdfPageParams({ kind, conv, preview, flavor, filePath, base, prefs } = {}) {
   const params = new URLSearchParams({ pdf: '1' });
   if (kind === 'session' && conv) {
     params.set('conv', conv);
     if (flavor) params.set('flavor', flavor);
   } else if (kind === 'preview' && preview) {
     params.set('preview', preview);
+  } else if (kind === 'file' && filePath) {
+    params.set('pdfFile', filePath);
+    if (base) params.set('pdfBase', base);
+  } else if (kind === 'btw' && conv) {
+    params.set('pdfBtw', '1');
+    params.set('conv', conv);
+    if (flavor) params.set('flavor', flavor);
   } else {
     return null;
   }

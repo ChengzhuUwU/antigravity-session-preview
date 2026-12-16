@@ -3479,6 +3479,7 @@ function fileFloatMarkup() {
         <button type="button" class="open-sidebar-pill" data-float-sidebar data-i18n="openInSidebar">Open in sidebar</button>
         <div class="prefs-seg-group hidden" data-md-view-toggle="popup" data-float-md-view></div>
         <button type="button" class="code-mini-btn hidden" data-float-browser data-i18n="openBrowserBtn" data-i18n-title="openBrowserTip" title="${escapeHtml(t('openBrowserTip'))}">${escapeHtml(t('openBrowserBtn'))}</button>
+        <button type="button" class="code-mini-btn hidden" data-float-pdf data-i18n="exportPdfBtn" data-i18n-title="exportPdfTip">${escapeHtml(t('exportPdfBtn'))}</button>
         <button type="button" class="code-mini-btn" data-float-reveal data-i18n="openFolderBtn" data-i18n-title="openFolderTip" title="Reveal file in system file manager">📂 Folder</button>
         <button type="button" class="code-mini-btn hidden" data-float-wrap data-i18n="wrapBtn">Wrap</button>
         <button type="button" class="code-mini-btn" data-float-copy data-i18n="copyBtn">Copy</button>
@@ -3591,6 +3592,7 @@ async function loadFileIntoWindow(win, rawHref, baseDir = '') {
   if (pathEl) pathEl.textContent = rawHref || '';
   body.innerHTML = `<div style="color:var(--text-faint);font-size:0.82rem;">${escapeHtml(t('loadingPreview'))}</div>`;
   win.querySelector('[data-float-browser]')?.classList.add('hidden');
+  win.querySelector('[data-float-pdf]')?.classList.add('hidden');
   try {
     const info = await fetchFileInfo(rawHref, baseDir);
     if (win.dataset.reqId !== String(reqId)) return;
@@ -3601,6 +3603,7 @@ async function loadFileIntoWindow(win, rawHref, baseDir = '') {
     const isHtml = info.kind === 'html';
     const isBinaryViewer = isHtml || ['pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio', 'image'].includes(info.kind);
     win.querySelector('[data-float-browser]')?.classList.toggle('hidden', !isHtml);
+    win.querySelector('[data-float-pdf]')?.classList.toggle('hidden', info.kind !== 'markdown');
     win.querySelector('[data-float-wrap]')?.classList.toggle('hidden', info.kind !== 'code');
     win.querySelector('[data-float-copy]')?.classList.toggle('hidden', isBinaryViewer);
     populatePreviewBody(body, info, `float-code-${win.dataset.floatId}`);
@@ -3874,6 +3877,12 @@ function initFloatWindows() {
       openInSidePreview(href, info.baseDir);
       return;
     }
+    if (e.target.closest('[data-float-pdf]')) {
+      const payload = filePdfPayload(win._info);
+      if (payload) runPdfExport(e.target.closest('[data-float-pdf]'), payload);
+      else showToast(t('exportPdfUnsupported'), true);
+      return;
+    }
     if (e.target.closest('[data-float-browser]')) {
       const info = win._info;
       const targetPath = info?.path || info?.rawHref || '';
@@ -3937,6 +3946,7 @@ async function openInSidePreview(rawHref, baseDir = '', { pushHistory = true } =
   el('side-preview-title').textContent = rawHref.split(/[\\/]/).pop() || t('loadingPreview');
   el('side-preview-path').textContent = rawHref;
   el('side-browser-btn')?.classList.add('hidden');
+  el('side-pdf-btn')?.classList.add('hidden');
   body.innerHTML = `<div style="color:var(--text-faint);font-size:0.82rem;">${escapeHtml(t('loadingPreview'))}</div>`;
 
   try {
@@ -3954,11 +3964,13 @@ async function openInSidePreview(rawHref, baseDir = '', { pushHistory = true } =
     el('side-preview-path').textContent = info.path;
     el('side-preview-path').title = info.path;
 
+    state.sideCurrent = { ...state.sideCurrent, path: info.path, baseDir: info.baseDir, kind: info.kind, filename: info.filename };
     const isHtml = info.kind === 'html';
     const promotable = ['markdown', 'pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio', 'csv'].includes(info.kind);
     const isBinaryViewer = isHtml || ['pdf', 'docx', 'doc', 'xlsx', 'pptx', 'video', 'audio', 'image'].includes(info.kind);
     el('side-promote-btn')?.classList.toggle('hidden', !promotable);
     el('side-browser-btn')?.classList.toggle('hidden', !isHtml);
+    el('side-pdf-btn')?.classList.toggle('hidden', info.kind !== 'markdown');
     el('side-wrap-btn')?.classList.toggle('hidden', info.kind !== 'code');
     el('side-copy-btn')?.classList.toggle('hidden', isBinaryViewer);
 
@@ -3972,6 +3984,7 @@ async function openInSidePreview(rawHref, baseDir = '', { pushHistory = true } =
 function closeSidePreview() {
   state.sideReqSeq += 1;
   el('side-browser-btn')?.classList.add('hidden');
+  el('side-pdf-btn')?.classList.add('hidden');
   el('side-preview-pane')?.classList.add('hidden');
   el('side-resizer')?.classList.add('hidden');
   state.sideCurrent = null;
@@ -4591,6 +4604,7 @@ function renderCliToolsDrawer() {
           <button type="button" class="cli-tab-btn ${tab === 'context' ? 'active' : ''}" data-drawer-cli-tab="context">/context</button>
           <button type="button" class="cli-tab-btn ${tab === 'usage' ? 'active' : ''}" data-drawer-cli-tab="usage">/usage</button>
         </div>
+        ${tab === 'btw' ? `<button type="button" class="code-mini-btn" data-export-btw-pdf data-i18n="exportPdfBtn" data-i18n-title="exportPdfTip" title="${escapeHtml(t('exportPdfTip'))}">${escapeHtml(t('exportPdfBtn'))}</button>` : ''}
         <button type="button" class="icon-btn sm float-pin${drawer.dataset.pinned === '1' ? ' is-pinned' : ''}" data-float-pin title="${escapeHtml(t(drawer.dataset.pinned === '1' ? 'unpinWindowTip' : 'pinWindowTip'))}">📌</button>
         <button type="button" class="icon-btn sm" data-close-cli-drawer title="Close tools panel (Esc)">✕</button>
       </div>
@@ -4674,6 +4688,43 @@ function pdfFilenameFromState() {
   return `${safe || fallback}.pdf`;
 }
 
+async function requestPdfDownload(payload) {
+  const res = await apiFetch('/api/export-pdf', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `HTTP ${res.status}`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = payload.filename || 'preview.pdf';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+async function runPdfExport(btn, payload) {
+  if (!btn) return;
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t('exportPdfWorking');
+  try {
+    await requestPdfDownload(payload);
+    showToast(t('exportPdfDone'));
+  } catch (err) {
+    showToast(t('exportPdfFailed', { error: err.message }), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
 async function exportCurrentPdf() {
   const btn = el('export-pdf-btn');
   if (!btn) return;
@@ -4693,7 +4744,12 @@ async function exportCurrentPdf() {
     return;
   }
   payload.filename = pdfFilenameFromState();
-  payload.prefs = {
+  payload.prefs = pdfPrefsPayload();
+  await runPdfExport(btn, payload);
+}
+
+function pdfPrefsPayload() {
+  return {
     theme: state.theme,
     palette: state.palette,
     lang: getLang(),
@@ -4703,36 +4759,35 @@ async function exportCurrentPdf() {
     prose: state.prose,
     proseCjk: state.proseCjk || '',
   };
+}
 
-  const label = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = t('exportPdfWorking');
-  try {
-    const res = await apiFetch('/api/export-pdf', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `HTTP ${res.status}`);
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = payload.filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-    showToast(t('exportPdfDone'));
-  } catch (err) {
-    showToast(t('exportPdfFailed', { error: err.message }), true);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = label;
-  }
+function filePdfPayload(info) {
+  const filePath = info?.path || info?.rawHref || '';
+  if (!filePath || info?.kind !== 'markdown') return null;
+  const leaf = String(info.filename || filePath.split(/[\\/]/).pop() || 'document');
+  const baseName = leaf.replace(/\.[A-Za-z0-9]{1,8}$/, '') || 'document';
+  return {
+    kind: 'file',
+    filePath,
+    base: info.baseDir || '',
+    filename: `${baseName}.pdf`,
+    prefs: pdfPrefsPayload(),
+  };
+}
+
+function btwPdfPayload() {
+  if (!state.activeConvId) return null;
+  const fallback = state.activeConvId.slice(0, 8);
+  const rawTitle = (el('doc-title')?.textContent || '').trim();
+  const title = rawTitle === t('selectSession') ? '' : rawTitle;
+  const safe = (title || fallback).replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, ' ').trim();
+  return {
+    kind: 'btw',
+    conv: state.activeConvId,
+    flavor: state.flavor || '',
+    filename: `${safe} - btw.pdf`,
+    prefs: pdfPrefsPayload(),
+  };
 }
 
 function clearFindHighlights() {
@@ -5013,6 +5068,54 @@ async function preparePdfPage() {
   document.documentElement.dataset.pdfReady = '1';
 }
 
+async function loadPdfFileView(filePath, baseDir = '') {
+  const info = await fetchFileInfo(filePath, baseDir);
+  state.mode = 'docs';
+  state.activePreviewId = null;
+  state.currentCustomDoc = null;
+  state.currentBaseDir = info.baseDir || baseDir || '';
+  setHeadingFoldScope('pdf-file');
+  el('doc-title').textContent = info.filename || t('brandTitle');
+  setDocSourcePath(info.path || filePath);
+  const column = el('reader-column');
+  column.innerHTML = '';
+  if (info.kind !== 'markdown') {
+    column.innerHTML = `<div class="notice-banner error">${escapeHtml(t('exportPdfUnsupported'))}</div>`;
+    renderToc([]);
+    return;
+  }
+  const stage = document.createElement('div');
+  stage.dataset.mdStage = '1';
+  stage._mdSource = info.content || '';
+  stage._mdBaseDir = state.currentBaseDir;
+  stage._mdPrefix = 'pdf-file';
+  stage._mdExtractThink = false;
+  column.appendChild(stage);
+  renderToc(renderMarkdownInto(stage));
+  syncMarkdownViewControls();
+}
+
+async function loadPdfBtwView(convId, flavor = '') {
+  state.mode = 'sessions';
+  state.flavor = flavor || state.flavor;
+  state.activeConvId = convId;
+  const meta = state.conversations.find((item) => item.id === convId);
+  const title = meta?.title || `Session ${convId.slice(0, 8)}`;
+  const res = await apiFetch(`/api/conversations/${encodeURIComponent(convId)}/view?flavor=${encodeURIComponent(state.flavor)}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  state.currentViewData = data;
+  state.currentBaseDir = data.baseDir || '';
+  el('doc-title').textContent = t('btwPdfTitle', { title });
+  setDocSourcePath('');
+  const column = el('reader-column');
+  column.innerHTML = `<div class="btw-pdf-view">${renderCliInsightsHtml('btw', data.view, data.cliInsights, data.artifacts, data.baseDir)}</div>`;
+  column.querySelectorAll('[data-btw-manual-details], .btw-item-actions').forEach((node) => node.remove());
+  enhanceMarkdownDom(column, resolvedTheme());
+  renderToc([]);
+  syncMarkdownViewControls();
+}
+
 async function loadInitialWorkspaceContent() {
   const params = new URLSearchParams(window.location.search);
   const urlConv = params.get('conv') || '';
@@ -5022,6 +5125,17 @@ async function loadInitialWorkspaceContent() {
   if (urlFlavor) state.flavor = urlFlavor;
 
   await loadFlavors();
+
+  if (isPdfPage() && params.get('pdfFile')) {
+    await loadPdfFileView(params.get('pdfFile'), params.get('pdfBase') || '');
+    return;
+  }
+  if (isPdfPage() && params.get('pdfBtw') === '1' && urlConv) {
+    await loadConversations();
+    await loadPdfBtwView(urlConv, urlFlavor);
+    return;
+  }
+
   await Promise.all([loadConversations(), loadCustomPreviews(), loadServerCustomPalettes(), refreshFilePickerAvailability()]);
 
   let tabMode = '';
@@ -5689,6 +5803,16 @@ async function bootstrap() {
     const targetPath = state.sideCurrent?.path || state.sideCurrent?.rawHref || '';
     if (targetPath) openInDefaultBrowser(targetPath, state.sideCurrent?.baseDir || state.currentBaseDir);
   });
+  el('side-pdf-btn')?.addEventListener('click', (e) => {
+    const payload = filePdfPayload({
+      path: state.sideCurrent?.path || state.sideCurrent?.rawHref || '',
+      baseDir: state.sideCurrent?.baseDir || '',
+      kind: state.sideCurrent?.kind || '',
+      filename: state.sideCurrent?.filename || '',
+    });
+    if (payload) runPdfExport(e.currentTarget, payload);
+    else showToast(t('exportPdfUnsupported'), true);
+  });
   el('side-reveal-btn')?.addEventListener('click', (e) => {
     const targetPath = state.sideCurrent?.path || state.sideCurrent?.rawHref || el('side-preview-path')?.textContent || '';
     revealInFolder(targetPath, state.sideCurrent?.baseDir || state.currentBaseDir, e.currentTarget);
@@ -5777,6 +5901,12 @@ async function bootstrap() {
     if (tabBtn) {
       state.activeCliToolTab = tabBtn.dataset.drawerCliTab;
       renderCliToolsDrawer();
+      return;
+    }
+    if (e.target.closest('[data-export-btw-pdf]')) {
+      const payload = btwPdfPayload();
+      if (payload) runPdfExport(e.target.closest('[data-export-btw-pdf]'), payload);
+      else showToast(t('exportPdfUnsupported'), true);
       return;
     }
     if (e.target.closest('[data-close-cli-drawer]')) {

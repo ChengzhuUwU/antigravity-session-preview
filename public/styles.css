@@ -5217,4 +5217,19 @@ html[data-theme="dark"] .pinned-folder > .project-folder-header .project-folder-
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+
+  .btw-pdf-view {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .btw-item-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .btw-fold-mark {
+    display: none;
+  }
 }
