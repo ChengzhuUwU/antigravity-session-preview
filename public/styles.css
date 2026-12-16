@@ -2376,7 +2376,9 @@ html[data-tables="expand"] .table-card:not(.force-compact) td,
   color: var(--text-faint);
 }
 
-/* Modals & Lightbox */
+/* Modals & Lightbox.
+   Must paint above #float-layer (60) and the side preview pane (55): a fullscreen
+   Mermaid or image zoom is opened from inside those surfaces. */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -2386,7 +2388,7 @@ html[data-tables="expand"] .table-card:not(.force-compact) td,
   align-items: center;
   justify-content: center;
   padding: 20px;
-  z-index: 50;
+  z-index: 70;
 }
 
 .modal-panel {

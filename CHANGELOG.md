@@ -4,6 +4,9 @@ All notable changes to **Antigravity Session Preview (`agy-session-preview`)** w
 
 ## [Unreleased]
 
+### Fixed
+- **Fullscreen diagrams from a link preview**: The Mermaid fullscreen canvas and the image zoom lightbox now paint above floating and side preview windows, so opening a diagram from a hyperlink preview works instead of staying hidden behind it.
+
 ## [0.4.8] - 2026-12-15
 
 ### Added

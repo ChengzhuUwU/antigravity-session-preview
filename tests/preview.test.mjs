@@ -2390,6 +2390,19 @@ test('native file picker chooses the OS dialog and hides a missing Linux tool', 
   assert.equal(canceled.path, '');
 });
 
+test('fullscreen diagram and image modals paint above preview windows', () => {
+  const css = readFileSync(join(process.cwd(), 'public', 'styles.css'), 'utf8');
+  const zIndex = (selector) => {
+    const block = css.match(new RegExp(`${selector.replace(/[.#]/g, '\\$&')}\\s*\\{([^}]*)\\}`));
+    return Number(block?.[1].match(/z-index:\s*(\d+)/)?.[1]);
+  };
+  const modal = zIndex('.modal-backdrop');
+  const floatLayer = zIndex('#float-layer');
+  assert.ok(Number.isFinite(modal) && Number.isFinite(floatLayer), 'expected z-index rules');
+  // A link preview can cover the whole page, and the zoom modals open from inside it.
+  assert.ok(modal > floatLayer, `modal ${modal} must paint above #float-layer ${floatLayer}`);
+});
+
 test('long sessions keep every turn reachable through collapsed history sections', () => {
   const makeTurns = (count) => Array.from({ length: count }, (_, i) => ({
     id: `turn-${i + 1}`,
