@@ -60,6 +60,41 @@ export function transcriptSections(turns, openHistory, previousStart = null, { r
   return { sections, recentStart };
 }
 
+/**
+ * Collapse consecutive automatic inspections into one collapsed group, keeping the
+ * newest inspection of that run as a normal turn. A user turn always ends the run.
+ * The group id is anchored to the first inspection so it survives new wakeups.
+ */
+export function planInspectionGroups(turns, openInspections = new Set()) {
+  const units = [];
+  const groups = [];
+  for (let i = 0; i < turns.length;) {
+    const turn = turns[i];
+    if (turn?.kind === 'schedule') {
+      let end = i + 1;
+      while (end < turns.length && turns[end]?.kind === 'schedule') end += 1;
+      if (end - i > 1) {
+        const run = turns.slice(i, end);
+        const earlierTurns = run.slice(0, -1);
+        const lastTurn = run[run.length - 1];
+        const id = `inspections-${run[0].id}`;
+        const group = { id, earlierTurns, lastTurn, count: earlierTurns.length };
+        groups.push(group);
+        units.push({ type: 'inspection', ...group });
+        if (openInspections.has(id)) {
+          for (const earlier of earlierTurns) units.push({ type: 'turn', turn: earlier });
+        }
+        units.push({ type: 'turn', turn: lastTurn });
+        i = end;
+        continue;
+      }
+    }
+    units.push({ type: 'turn', turn });
+    i += 1;
+  }
+  return { units, groups };
+}
+
 export function isLongUserPrompt(text) {
   const value = String(text || '');
   if (!value.trim()) return false;
@@ -1590,6 +1625,8 @@ export class TranscriptRenderer {
     this.turnRunningSince = new Map();
     this.activeCliTab = null; // null | 'btw' | 'context' | 'usage'
     this.openHistory = new Set();
+    this.openInspections = new Set();
+    this.inspectionGroups = [];
     this.recentStart = null;
     this.sectionMeta = [];
     this.currentConversationId = null;
@@ -1822,6 +1859,12 @@ export class TranscriptRenderer {
         return;
       }
 
+      const inspectionBtn = e.target.closest('.turn-section-header[data-inspection-group]');
+      if (inspectionBtn) {
+        this.toggleInspectionGroup(inspectionBtn.dataset.inspectionGroup);
+        return;
+      }
+
       const historyBtn = e.target.closest('.turn-section-header[data-history-section]');
       if (historyBtn) {
         this.toggleHistorySection(historyBtn.dataset.historySection);
@@ -1914,14 +1957,33 @@ export class TranscriptRenderer {
     return opening;
   }
 
+  toggleInspectionGroup(id) {
+    if (!id) return false;
+    const header = this.container.querySelector(`.turn-section-header[data-inspection-group="${CSS.escape(id)}"]`);
+    const host = this.container.parentElement;
+    const headerTop = header ? header.getBoundingClientRect().top : null;
+    const opening = !this.openInspections.has(id);
+    if (opening) this.openInspections.add(id);
+    else this.openInspections.delete(id);
+    this._rerenderCurrent();
+    if (headerTop == null || !host) return opening;
+    const nextHeader = this.container.querySelector(`.turn-section-header[data-inspection-group="${CSS.escape(id)}"]`);
+    if (nextHeader) {
+      const delta = nextHeader.getBoundingClientRect().top - headerTop;
+      if (Math.abs(delta) > 1) host.scrollTop += delta;
+    }
+    return opening;
+  }
+
   expandWindowForSearch(query = '') {
-    const closed = [...this.container.querySelectorAll('.turn-section-header.is-history[data-open="false"]')];
-    if (!closed.length) return false;
+    const closedHistory = [...this.container.querySelectorAll('.turn-section-header.is-history[data-open="false"]')];
+    const closedInspections = [...this.container.querySelectorAll('.turn-section-header.is-inspection[data-open="false"]')];
+    if (!closedHistory.length && !closedInspections.length) return false;
     const needle = String(query || '').trim().toLowerCase();
     const turns = this.lastView?.turns || [];
     const { sections } = transcriptSections(turns, this.openHistory, this.recentStart, { roll: false });
     let changed = false;
-    for (const node of closed) {
+    for (const node of closedHistory) {
       const id = node.dataset.historySection;
       const section = sections.find((entry) => entry.id === id);
       if (!section) continue;
@@ -1936,8 +1998,18 @@ export class TranscriptRenderer {
       this.openHistory.add(id);
       changed = true;
     }
+    for (const node of closedInspections) {
+      const id = node.dataset.inspectionGroup;
+      const group = this.inspectionGroups.find((entry) => entry.id === id);
+      if (!group) continue;
+      if (needle && !group.earlierTurns.some((turn) => turnMatchesQuery(turn, needle))) continue;
+      this.openInspections.add(id);
+      changed = true;
+    }
     if (!changed) return false;
     this._rerenderCurrent();
+    // Opening a history section can reveal inspection groups that also contain the query.
+    if (needle) this.expandWindowForSearch(query);
     return true;
   }
 
@@ -1964,6 +2036,7 @@ export class TranscriptRenderer {
       this.turnRunningSince.clear();
       this.activeCliTab = null;
       this.openHistory.clear();
+      this.openInspections.clear();
       this.recentStart = null;
       this.container.innerHTML = '';
     }
@@ -1973,6 +2046,7 @@ export class TranscriptRenderer {
     const turns = view?.turns || [];
     if (turns.length === 0) {
       this.openHistory.clear();
+      this.openInspections.clear();
       this.recentStart = null;
       this.container.innerHTML = `<div class="empty-state"><strong>Empty conversation</strong><span>Waiting for the first message or tool output…</span></div>`;
       this.onTocChanged?.([]);
@@ -1984,7 +2058,18 @@ export class TranscriptRenderer {
       roll: keepHistoryBoundary ? false : (!isLiveUpdate || nearBottom),
     });
     this.recentStart = recentStart;
-    const visibleTurns = sections.flatMap((section) => section.turns);
+    const sectionPlans = new Map();
+    const inspectionGroups = [];
+    const visibleTurns = [];
+    for (const section of sections) {
+      const { units, groups } = planInspectionGroups(section.turns, this.openInspections);
+      sectionPlans.set(section, units);
+      inspectionGroups.push(...groups);
+      for (const unit of units) {
+        if (unit.type === 'turn') visibleTurns.push(unit.turn);
+      }
+    }
+    this.inspectionGroups = inspectionGroups;
     const lastTurn = turns[turns.length - 1];
 
     const isWaitingSummary = view?.summary?.activeStatus === 'waiting_decision';
@@ -2094,8 +2179,12 @@ export class TranscriptRenderer {
       existingById.set(node.dataset.turnId, node);
     });
     const existingSections = new Map();
-    this.container.querySelectorAll(':scope > .turn-section-header').forEach((node) => {
+    this.container.querySelectorAll(':scope > .turn-section-header:not([data-inspection-group])').forEach((node) => {
       existingSections.set(node.dataset.historySection, node);
+    });
+    const existingInspectionHeaders = new Map();
+    this.container.querySelectorAll(':scope > .turn-section-header[data-inspection-group]').forEach((node) => {
+      existingInspectionHeaders.set(node.dataset.inspectionGroup, node);
     });
 
     // Handing a whole batch of turns from "latest" to "earlier history" removes content
@@ -2113,6 +2202,15 @@ export class TranscriptRenderer {
       .map((section) => section.id));
     for (const [id, node] of existingSections.entries()) {
       if (!sectionIds.has(id)) { node.remove(); existingSections.delete(id); }
+    }
+    const inspectionIds = new Set();
+    for (const units of sectionPlans.values()) {
+      for (const unit of units) {
+        if (unit.type === 'inspection') inspectionIds.add(unit.id);
+      }
+    }
+    for (const [id, node] of existingInspectionHeaders.entries()) {
+      if (!inspectionIds.has(id)) { node.remove(); existingInspectionHeaders.delete(id); }
     }
 
     const placeAfter = (node, cursor) => {
@@ -2169,7 +2267,57 @@ export class TranscriptRenderer {
         cursor = placeAfter(header, cursor);
       }
 
-      for (const turn of section.turns) {
+      for (const unit of sectionPlans.get(section) || []) {
+        if (unit.type === 'inspection') {
+          const open = this.openInspections.has(unit.id);
+          let header = existingInspectionHeaders.get(unit.id);
+          if (!header) {
+            header = document.createElement('div');
+            header.className = 'turn-section-header is-inspection';
+            header.id = unit.id;
+            header.dataset.inspectionGroup = unit.id;
+            header.innerHTML = `
+              <button type="button" class="turn-section-trigger">
+                <span class="turn-section-left">
+                  ${CHEVRON_SVG}
+                  <span class="turn-section-label"></span>
+                  <span class="turn-section-count"></span>
+                </span>
+                <span class="turn-section-preview"></span>
+              </button>
+            `;
+            existingInspectionHeaders.set(unit.id, header);
+          }
+          header.dataset.open = String(open);
+          const trigger = header.querySelector('.turn-section-trigger');
+          trigger.setAttribute('aria-expanded', String(open));
+          trigger.title = t(open ? 'collapseHistoryTip' : 'expandHistoryTip');
+          const label = t('earlierInspections');
+          const firstInspection = unit.earlierTurns[0]?.scheduleLabel || '';
+          const lastInspection = unit.earlierTurns.at(-1)?.scheduleLabel || '';
+          const preview = firstInspection && lastInspection && firstInspection !== lastInspection
+            ? `${firstInspection} – ${lastInspection}`
+            : (lastInspection || firstInspection);
+          header.querySelector('.turn-section-label').textContent = label;
+          header.querySelector('.turn-section-count').textContent = unit.count === 1
+            ? t('inspectionCountOne')
+            : t('inspectionsCount', { count: unit.count });
+          const previewEl = header.querySelector('.turn-section-preview');
+          previewEl.textContent = preview;
+          previewEl.hidden = !preview;
+          this.sectionMeta.push({
+            id: unit.id,
+            label,
+            preview,
+            count: unit.count,
+            inspectionGroup: true,
+            open,
+          });
+          cursor = placeAfter(header, cursor);
+          continue;
+        }
+
+        const turn = unit.turn;
         const tailItem = turn.items[turn.items.length - 1];
         const endedWithFinalReply = Boolean(
           tailItem?.kind === 'markdown' &&
@@ -2251,7 +2399,8 @@ export class TranscriptRenderer {
     let headingIdx = 0;
     for (const node of this.container.children) {
       if (node.classList.contains('turn-section-header')) {
-        const meta = this.sectionMeta.find((entry) => entry.id === node.dataset.historySection);
+        const sectionKey = node.dataset.inspectionGroup || node.dataset.historySection;
+        const meta = this.sectionMeta.find((entry) => entry.id === sectionKey);
         if (!meta) continue;
         seenIds.add(node.id);
         items.push({
@@ -2259,7 +2408,8 @@ export class TranscriptRenderer {
           label: meta.label,
           fullTitle: meta.preview ? `${meta.label} · ${meta.preview}` : meta.label,
           count: meta.count,
-          isHistorySection: true,
+          isHistorySection: !meta.inspectionGroup,
+          isInspectionGroup: Boolean(meta.inspectionGroup),
           isHistory: meta.isHistory,
           open: meta.open,
           level: 0,

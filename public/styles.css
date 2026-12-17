@@ -934,6 +934,17 @@ html, body {
   transform: rotate(90deg);
 }
 
+.turn-section-header.is-inspection .turn-section-trigger {
+  border-style: solid;
+  border-color: var(--border);
+  background: var(--bg-subtle);
+}
+
+.turn-section-header.is-inspection[data-open="true"] .turn-section-trigger {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .turn-section-count {
   color: var(--text-faint);
   font-weight: 500;
@@ -2333,6 +2344,11 @@ html[data-tables="expand"] .table-card:not(.force-compact) td,
   border: 1px dashed var(--border-strong);
   font-weight: 600;
   color: var(--text-muted);
+}
+
+.toc-link.toc-section-link.is-inspection {
+  border-style: solid;
+  border-color: var(--border);
 }
 
 .toc-link.toc-section-link.is-recent {

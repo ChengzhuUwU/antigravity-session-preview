@@ -56,7 +56,7 @@ import {
   outlineLeadLabel,
   renderMarkdownHtml,
 } from '../public/js/markdown.js';
-import { buildBtwSavedTurn, btwForkConversationId, formatPromptPlainText, formatResponsePlainText, formatTurnPlainText, isLongUserPrompt, pickLatestBtwKey, transcriptSections } from '../public/js/transcript-view.js';
+import { buildBtwSavedTurn, btwForkConversationId, formatPromptPlainText, formatResponsePlainText, formatTurnPlainText, isLongUserPrompt, pickLatestBtwKey, planInspectionGroups, transcriptSections } from '../public/js/transcript-view.js';
 import { execFileSync } from 'node:child_process';
 
 test('a /btw fork stays out of the session list but a subagent does not', () => {
@@ -2432,6 +2432,25 @@ test('PDF export builds a print page and a headless print command', () => {
   assert.equal(args.at(-1), 'http://127.0.0.1:19420/?pdf=1&preview=doc-1');
   assert.equal(sanitizePdfFilename('report: part 1/2?.pdf'), 'report_ part 1_2_.pdf');
   assert.equal(sanitizePdfFilename(''), 'preview.pdf');
+});
+
+test('consecutive inspections show only their newest turn by default', () => {
+  const turn = (id, kind = 'user') => ({ id, kind, scheduleLabel: kind === 'schedule' ? `定时巡检 #${id}` : '', items: [] });
+  const turns = [
+    turn('u1'), turn('s1', 'schedule'), turn('s2', 'schedule'), turn('s3', 'schedule'),
+    turn('u2'), turn('s4', 'schedule'), turn('s5', 'schedule'), turn('s6', 'schedule'),
+    turn('u3'), turn('s7', 'schedule'),
+  ];
+  const closed = planInspectionGroups(turns);
+  assert.deepEqual(closed.units.map((unit) => unit.type === 'inspection' ? `group:${unit.id}:${unit.count}` : unit.turn.id), [
+    'u1', 'group:inspections-s1:2', 's3', 'u2', 'group:inspections-s4:2', 's6', 'u3', 's7',
+  ]);
+  assert.deepEqual(closed.groups.map((group) => group.count), [2, 2]);
+
+  const opened = planInspectionGroups(turns, new Set(['inspections-s1', 'inspections-s4']));
+  assert.deepEqual(opened.units.map((unit) => unit.type === 'inspection' ? `group:${unit.id}` : unit.turn.id), [
+    'u1', 'group:inspections-s1', 's1', 's2', 's3', 'u2', 'group:inspections-s4', 's4', 's5', 's6', 'u3', 's7',
+  ]);
 });
 
 test('fullscreen diagram and image modals paint above preview windows', () => {

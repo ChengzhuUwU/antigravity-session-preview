@@ -7,6 +7,9 @@ All notable changes to **Antigravity Session Preview (`agy-session-preview`)** w
 ### Added
 - **Export PDF**: A topbar button renders the current session or document through a hidden local Chrome/Edge and downloads a paginated A4 PDF. Every conversation turn and reading section is mounted for the capture, so collapsed history is included, and the file keeps the current theme, language, width, table mode, and Rendered / Source choice. The same button appears in Markdown hyperlink preview windows, the right side preview, and the `/btw` window, exporting that surface's content.
 
+### Changed
+- **Scheduled checks collapse to their newest turn**: Consecutive `/schedule` wakeups (`定时巡检 #N`) show only the newest inspection of that run. The older ones fold into an `Earlier inspections` row that expands in place, and the Outline lists the same row. A newly arrived wakeup becomes the visible turn while the previous one joins the fold; a group you open stays open until you switch conversations.
+
 ### Fixed
 - **Fullscreen diagrams from a link preview**: The Mermaid fullscreen canvas and the image zoom lightbox now paint above floating and side preview windows, so opening a diagram from a hyperlink preview works instead of staying hidden behind it.
 

@@ -142,9 +142,11 @@ When modifying the UI or docs, strictly preserve these explicit user design deci
 6. **Per-Turn Copy and Long Prompt Fold**:
    - Each user card offers `Copy prompt` / `Copy response` (`复制提问` / `复制回复`) as plain text. The response is the final non-intermediate markdown plus decision plan/questions/answers, not execution-process chatter.
    - User prompts longer than 8 lines or 480 characters start collapsed to 6 lines (`Show more` / `Show less`). Fold state is per turn and clears when the conversation changes.
-7. **Scheduled Checks Are Their Own Turns**:
+7. **Scheduled Checks Are Their Own Turns, Folded to the Newest of a Run**:
    - A `/schedule` wakeup opens a new section like a user turn: the registered prompt is the card body, and that firing’s final reply stays outside `Execution process`.
    - The card and Outline title are `定时巡检 #N` when the prompt contains that name. Do not prefix them with `You · Turn #` / `你 · 第 # 轮`.
+   - Consecutive wakeups form a run. Only the newest inspection of that run stays as a normal turn; the earlier ones collapse into one `Earlier inspections` row shared by the reader and the Outline. The row expands to reveal those turns in transcript order.
+   - A user message ends the run. A newly arrived wakeup becomes the visible last turn and the previous one joins the collapsed group; a group the reader opened stays open across live updates, and both the group state and the run grouping reset when the conversation changes.
    - User-turn numbers count only real user messages. Background task-finished and “still running” notices stay inside the current `Execution process`.
 8. **Sidebar Order Stays Put After the Window Opens**:
    - The first roster may follow recent activity. After that, project folders and the sessions inside them do not reshuffle when messages arrive.

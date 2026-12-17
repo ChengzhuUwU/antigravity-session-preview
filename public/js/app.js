@@ -1272,6 +1272,17 @@ function renderToc(items) {
   }
   const hidden = tocFoldVisibility(latestTocItems, latestTocItems.filter((it) => isHeadingFolded(it.id)).map((it) => it.id));
   list.innerHTML = latestTocItems.map((it, index) => {
+    if (it.isInspectionGroup) {
+      const open = Boolean(it.open);
+      return `<div class="toc-row toc-section-row toc-inspection-row">
+        <span class="toc-fold-spacer"></span>
+        <button type="button" class="toc-link toc-section-link is-inspection${open ? ' is-open' : ''}" data-inspection-group="${escapeHtml(it.id)}" aria-expanded="${open ? 'true' : 'false'}" title="${escapeHtml(it.fullTitle || it.label)}">
+          <svg class="toc-section-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
+          <span class="toc-section-label">${escapeHtml(it.label)}</span>
+          <span class="toc-section-count">${escapeHtml(it.count === 1 ? t('inspectionCountOne') : t('inspectionsCount', { count: it.count }))}</span>
+        </button>
+      </div>`;
+    }
     if (it.isHistorySection) {
       if (!it.isHistory) {
         return `<div class="toc-row toc-section-row is-recent">
@@ -5036,12 +5047,21 @@ async function preparePdfPage() {
     }
   }
 
-  // Mount every earlier turn. Each toggle re-renders, so ask for the next closed one.
+  // Mount every earlier turn and earlier inspection. Each toggle re-renders, so ask
+  // for the next closed one.
   let guard = 0;
-  while (transcriptRenderer && guard++ < 24) {
-    const closed = column?.querySelector('.turn-section-header.is-history[data-open="false"]');
-    if (!closed) break;
-    transcriptRenderer.toggleHistorySection(closed.dataset.historySection);
+  while (transcriptRenderer && guard++ < 64) {
+    const closedHistory = column?.querySelector('.turn-section-header.is-history[data-open="false"]');
+    if (closedHistory) {
+      transcriptRenderer.toggleHistorySection(closedHistory.dataset.historySection);
+      continue;
+    }
+    const closedInspection = column?.querySelector('.turn-section-header.is-inspection[data-open="false"]');
+    if (closedInspection) {
+      transcriptRenderer.toggleInspectionGroup(closedInspection.dataset.inspectionGroup);
+      continue;
+    }
+    break;
   }
 
   setAllHeadingFolds(false);
@@ -5751,6 +5771,15 @@ async function bootstrap() {
     if (allBtn) {
       e.preventDefault();
       setAllHeadingFolds(allBtn.dataset.foldAll === 'collapse');
+      return;
+    }
+    const inspectionBtn = e.target.closest('#toc-list [data-inspection-group]');
+    if (inspectionBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const targetId = inspectionBtn.dataset.inspectionGroup;
+      const opened = transcriptRenderer?.toggleInspectionGroup(targetId);
+      if (opened) document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
     const historyBtn = e.target.closest('#toc-list [data-history-section]');
