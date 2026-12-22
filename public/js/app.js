@@ -23,6 +23,7 @@ import {
   downloadSvgElement,
   rethemeMermaidDiagrams,
   relayoutMarkdownTables,
+  setIgnoreInlineCode,
 } from './markdown.js';
 import {
   APPLE_SPINNER_SVG,
@@ -319,6 +320,7 @@ const state = {
   openFontPicker: null, // null | 'latin' | 'cjk'
   width: localStorage.getItem('amp-width') || 'normal',
   tables: localStorage.getItem('amp-tables') || 'compact',
+  ignoreInlineCode: localStorage.getItem('amp-ignore-inline-code') === '1',
   prose: initialTypography.latin,
   proseCjk: initialTypography.cjk,
   autoFollow: true,
@@ -379,6 +381,8 @@ const state = {
     }
   })(),
 };
+
+setIgnoreInlineCode(state.ignoreInlineCode);
 
 const el = (id) => document.getElementById(id);
 
@@ -862,6 +866,13 @@ function renderPrefsMenu() {
         <button type="button" class="prefs-seg-btn ${state.tables === 'expand' ? 'active' : ''}" data-pref-tables="expand">${escapeHtml(t('tablesExpand'))}</button>
       </div>
     </div>
+    <div class="prefs-control-row">
+      <span class="prefs-control-label">${escapeHtml(t('lblInlineCode'))}</span>
+      <div class="prefs-seg-group" title="${escapeHtml(t('inlineCodeModeTip'))}">
+        <button type="button" class="prefs-seg-btn ${state.ignoreInlineCode ? '' : 'active'}" data-pref-ignore-inline-code="0">${escapeHtml(t('inlineCodeHighlight'))}</button>
+        <button type="button" class="prefs-seg-btn ${state.ignoreInlineCode ? 'active' : ''}" data-pref-ignore-inline-code="1">${escapeHtml(t('inlineCodePlain'))}</button>
+      </div>
+    </div>
   `;
 
   const modeItemsHtml = [
@@ -1054,6 +1065,46 @@ function applyCustomSlotColorLive(nextHex) {
   saveCustomPalettes();
   applyAppearance({ rebuildMenu: false });
   syncRgbControlsInPlace(normalized);
+}
+
+function rerenderMarkdownAfterInlineCodeChange() {
+  if (state.mode === 'sessions' && transcriptRenderer?.lastView) {
+    const scrollEl = el('reader-scroll');
+    const host = el('reader-column');
+    const anchor = captureViewportAnchor(scrollEl, host);
+    transcriptRenderer._rerenderCurrent();
+    restoreViewportAnchor(scrollEl, host, anchor);
+  } else if (state.mode === 'docs' && state.currentCustomDoc) {
+    const doc = state.currentCustomDoc;
+    const scrollEl = el('reader-scroll');
+    const host = el('reader-column');
+    const anchor = captureViewportAnchor(scrollEl, host);
+    let changed = false;
+    if (doc.parsed?.mode === 'transcript' && transcriptRenderer?.lastView) {
+      transcriptRenderer._rerenderCurrent();
+      changed = true;
+    } else {
+      const stage = document.querySelector('#reader-column [data-md-stage]');
+      if (stage) {
+        renderToc(renderMarkdownInto(stage));
+        changed = true;
+      }
+    }
+    if (changed) restoreViewportAnchor(scrollEl, host, anchor);
+  }
+  const sideBody = el('side-preview-body');
+  if (state.sideCurrent?.kind === 'markdown' && sideBody && !el('side-preview-pane')?.classList.contains('hidden')) {
+    sideBody._pendingMdAnchor = captureViewportAnchor(sideBody, sideBody.querySelector('[data-md-stage]'));
+    populatePreviewBody(sideBody, state.sideCurrent, 'side-code-view');
+  }
+  document.querySelectorAll('.file-float').forEach((win) => {
+    const info = win._info;
+    const popupBody = win.querySelector('[data-float-body]');
+    if (!info || info.kind !== 'markdown' || !popupBody) return;
+    popupBody._pendingMdAnchor = captureViewportAnchor(popupBody, popupBody.querySelector('[data-md-stage]'));
+    populatePreviewBody(popupBody, info, `float-code-${win.dataset.floatId}`);
+  });
+  if (state.activeCliToolTab === 'btw') renderCliToolsDrawer();
 }
 
 function applyLanguage(nextLang) {
@@ -4767,6 +4818,7 @@ function pdfPrefsPayload() {
     source: state.mdSource ? '1' : '0',
     width: state.width,
     tables: state.tables,
+    ignoreInlineCode: state.ignoreInlineCode ? '1' : '0',
     prose: state.prose,
     proseCjk: state.proseCjk || '',
   };
@@ -6096,6 +6148,15 @@ async function bootstrap() {
       state.tables = tablesBtn.dataset.prefTables === 'expand' ? 'expand' : 'compact';
       localStorage.setItem('amp-tables', state.tables);
       applyAppearance();
+      return;
+    }
+    const inlineCodeBtn = e.target.closest('[data-pref-ignore-inline-code]');
+    if (inlineCodeBtn) {
+      state.ignoreInlineCode = inlineCodeBtn.dataset.prefIgnoreInlineCode === '1';
+      localStorage.setItem('amp-ignore-inline-code', state.ignoreInlineCode ? '1' : '0');
+      setIgnoreInlineCode(state.ignoreInlineCode);
+      applyAppearance();
+      rerenderMarkdownAfterInlineCodeChange();
       return;
     }
     const modeBtn = e.target.closest('[data-theme-mode]');

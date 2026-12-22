@@ -12,6 +12,16 @@ export { relayoutMarkdownTables };
 const blockHtmlCache = new Map();
 let mermaidLoaderPromise = null;
 let mermaidCounter = 0;
+let ignoreInlineCodeHighlight = false;
+
+/** Toggle whether Markdown inline code stays a code chip or reads as plain text. */
+export function setIgnoreInlineCode(on) {
+  ignoreInlineCodeHighlight = Boolean(on);
+}
+
+export function getIgnoreInlineCode() {
+  return ignoreInlineCodeHighlight;
+}
 
 const IMAGE_FILE_EXTS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico', '.avif',
@@ -547,6 +557,10 @@ function createMarkedForBase(baseDir = '') {
       const raw = typeof token === 'string' ? token : token.text || '';
       return sanitizeHtmlSnippet(raw, baseDir);
     },
+    codespan(token) {
+      const text = token?.text ?? '';
+      return ignoreInlineCodeHighlight ? escapeHtml(text) : `<code>${escapeHtml(text)}</code>`;
+    },
     heading(token) {
       const htmlText = this.parser.parseInline(token.tokens || []);
       const slug = slugifyHeading(token.text || htmlText);
@@ -778,8 +792,9 @@ export function renderMarkdownHtml(markdown, { baseDir = '' } = {}) {
   const blocks = splitTopLevelBlocks(markdown.replace(/\r\n/g, '\n'));
   const htmlParts = [];
 
+  const codeModeKey = ignoreInlineCodeHighlight ? 'plain' : 'code';
   for (const blk of blocks) {
-    const key = `${getLang()}\0${baseDir}\0${blk}`;
+    const key = `${getLang()}\0${baseDir}\0${codeModeKey}\0${blk}`;
     let html = blockHtmlCache.get(key);
     if (html === undefined) {
       html = renderBlockUncached(blk, baseDir);

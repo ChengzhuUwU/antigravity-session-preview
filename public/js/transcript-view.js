@@ -1,5 +1,5 @@
 import { getLang, t } from './i18n.js';
-import { buildMarkdownSource, escapeHtml, isPreviewableFilePath, outlineLeadLabel, renderMarkdownHtml, enhanceMarkdownDom, installHeadingFoldsDeep } from './markdown.js';
+import { buildMarkdownSource, escapeHtml, getIgnoreInlineCode, isPreviewableFilePath, outlineLeadLabel, renderMarkdownHtml, enhanceMarkdownDom, installHeadingFoldsDeep } from './markdown.js';
 import { APPLE_SPINNER_SVG } from './doc-viewers.js';
 
 const CHEVRON_SVG = `<svg class="chevron-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>`;
@@ -874,8 +874,12 @@ function surfaceItemKey(item) {
   return item.kind === 'decision' ? item.id : `md-${item.stepIndex}`;
 }
 
+function inlineCodeRenderKey() {
+  return getIgnoreInlineCode() ? 'ic-plain' : 'ic-code';
+}
+
 function surfaceModeSignature(item) {
-  return `${surfaceItemSignature(item)}:${transcriptSourceMode ? 'src' : 'md'}`;
+  return `${surfaceItemSignature(item)}:${transcriptSourceMode ? 'src' : 'md'}:${inlineCodeRenderKey()}`;
 }
 
 function surfaceItemSignature(item) {
@@ -1142,7 +1146,7 @@ function patchProcessBodyInPlace(bodyEl, processItems, { theme, baseDir, expande
   let prevCursor = null;
   for (let idx = 0; idx < processItems.length; idx++) {
     const pItem = processItems[idx];
-    const sig = `${processItemSignature(pItem)}:${transcriptSourceMode ? 'src' : 'md'}`;
+    const sig = `${processItemSignature(pItem)}:${transcriptSourceMode ? 'src' : 'md'}:${inlineCodeRenderKey()}`;
     const existing = existingById.get(pItem.id);
 
     if (existing && existing.dataset.procItemSig === sig) {
@@ -2339,7 +2343,7 @@ export class TranscriptRenderer {
           ? `${isTurnWaitingDecision ? 'wait' : (hookState?.phase || '')}:${hookState?.toolName || ''}:${liveTaskLog?.size || 0}`
           : '';
         const stateTag = isTurnWaitingDecision ? 'wait' : (isTurnRunning ? 'run' : (isTurnInterrupted ? 'canceled' : 'done'));
-        const sig = `${turnSignature(turn)}:${stateTag}:${liveSig}:${this.baseDir}:${getLang()}:${transcriptSourceMode ? 'src' : 'md'}`;
+        const sig = `${turnSignature(turn)}:${stateTag}:${liveSig}:${this.baseDir}:${getLang()}:${transcriptSourceMode ? 'src' : 'md'}:${inlineCodeRenderKey()}`;
         const existing = existingById.get(turn.id);
         const turnRunningSinceMs = this.turnRunningSince.get(turn.id) || 0;
         const animateTurn = Boolean(isLiveUpdate && turn.id === lastTurn?.id);

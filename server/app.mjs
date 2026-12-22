@@ -701,6 +701,7 @@ export function pdfPageParams({ kind, conv, preview, flavor, filePath, base, pre
     ['source', 'pdfSource'],
     ['width', 'pdfWidth'],
     ['tables', 'pdfTables'],
+    ['ignoreInlineCode', 'pdfInlineCode'],
     ['prose', 'pdfProse'],
     ['proseCjk', 'pdfProseCjk'],
   ];
