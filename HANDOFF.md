@@ -1,7 +1,7 @@
 # HANDOFF — Antigravity Session Preview (`agy-session-preview`)
 
-> **Last Updated**: 2026-12-15
-> **Current Version**: `v0.4.8`
+> **Last Updated**: 2026-12-23
+> **Current Version**: `v0.4.9`
 > **Repository**: `E:\OpenSources2\agy_plugin\antigravity-markdown-preview`
 > **Remote**: `git@github.com:ChengzhuUwU/antigravity-session-preview.git` (`https://github.com/ChengzhuUwU/antigravity-session-preview`)
 
@@ -25,6 +25,7 @@ This document provides complete architectural context, user UX contracts, platfo
 
 | Date | Tag / Version | Commit | Highlights |
 |---|---|---|---|
+| 2026-12-23 | `v0.4.9` | `v0.4.9` | Read-only `/diff`, `/tasks`, `/agents`, `/artifact`, `/schedule`, and `/session` Tools panels; `/tasks` follows final completion and cancellation notices; Tools cards keep natural height and scroll; subagent links focus the main window; inline code can render as plain text; SSE backpressure no longer exhausts the server heap; PDF export now covers Markdown link previews and `/btw` |
 | 2026-12-15 | `v0.4.8` | `v0.4.8` | Long sessions keep every turn reachable through collapsed history sections that sync with the Outline; HTML pages preview in place and open in a default browser; Tools and link previews open in their own resizable windows; the Rendered / Source switch covers transcripts and Collapse all / Expand all sit in the top toolbar; fitted table cells show in full, and Copy table / Copy plain use `<br>`; the sidebar keeps each session's transcript activity time |
 | 2026-12-13 | `v0.4.7` | `v0.4.7` | Heading folds with Collapse all / Expand all; code and Markdown table copy (cell breaks are real newlines continued with `\`); Tools and hyperlink windows move, resize, and pin, and several pinned previews can stay open; Tools sits left of Preferences; `/btw` scroll and the latest card stay stable; a pasted `@file` shows its path and resolves relative images |
 | 2026-12-10 | `v0.4.6` | `v0.4.6` | `/btw` and hyperlink popups are resizable; project folders can be dragged and a project with a new root session returns to the top; live runs stay visible while thinking or executing; finished subagents stay read; `/btw` forks stay out of the project list |

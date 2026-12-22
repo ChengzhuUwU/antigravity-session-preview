@@ -2,7 +2,7 @@
 
 All notable changes to **Antigravity Session Preview (`agy-session-preview`)** will be documented in this file.
 
-## [Unreleased]
+## [0.4.9] - 2026-12-23
 
 ### Added
 - **Session tools**: The Tools window now also offers `/diff` (session file edits grouped by file with line diffs), `/tasks` (background shell task logs with live tails), `/agents` (subagents plus available custom agents), `/artifact` (plans, reports, and media in the conversation folder), `/schedule` (registered timers and wakeup inspections), and `/session` (model, effort, settings, and session summary).
