@@ -184,6 +184,120 @@ function sendText(res, status, text, contentType = 'text/plain; charset=utf-8') 
   res.end(text);
 }
 
+export const SSE_MAX_BUFFERED_BYTES = 64 * 1024 * 1024;
+const SSE_HEARTBEAT_FRAME = ': ping\n\n';
+
+/**
+ * One SSE connection.
+ *
+ * A transcript frame can be many megabytes, so a slow or suspended browser can
+ * leave res.write() backed up for a long time. Keep at most the newest frame per
+ * event type while the socket is blocked, and only resume on drain. Without this
+ * cap the response queue keeps every frame alive and eventually exhausts the
+ * server heap.
+ */
+export class SseClient {
+  constructor(res, {
+    convId = '',
+    previewId = '',
+    flavorHint = undefined,
+    onDrop = null,
+    maxBufferedBytes = SSE_MAX_BUFFERED_BYTES,
+  } = {}) {
+    this.res = res;
+    this.convId = convId;
+    this.previewId = previewId;
+    this.flavorHint = flavorHint;
+    this.maxBufferedBytes = maxBufferedBytes;
+    this.pending = new Map();
+    this.backedUp = false;
+    this.closed = false;
+    this.onDrop = onDrop;
+    this._onDrain = () => this._handleDrain();
+    res.on?.('drain', this._onDrain);
+    res.on?.('close', () => this.close());
+    res.on?.('error', () => this.close());
+  }
+
+  send(eventName, frame) {
+    if (this.closed) return;
+    if (this._bufferedBytes() > this.maxBufferedBytes) {
+      this.close();
+      return;
+    }
+    if (this.backedUp) {
+      // Coalesce state updates: the next frame supersedes the queued one.
+      this.pending.set(eventName, frame);
+      return;
+    }
+    this._write(frame);
+  }
+
+  ping() {
+    if (this.closed) return;
+    if (this._bufferedBytes() > this.maxBufferedBytes) {
+      this.close();
+      return;
+    }
+    if (this.backedUp || this.pending.size > 0) return;
+    this._write(SSE_HEARTBEAT_FRAME);
+  }
+
+  _isWritable() {
+    const res = this.res;
+    return Boolean(res) && !res.destroyed && !res.writableEnded && !res.finished;
+  }
+
+  _bufferedBytes() {
+    return Number(this.res?.writableLength) || 0;
+  }
+
+  _write(frame) {
+    if (!this._isWritable() || this._bufferedBytes() > this.maxBufferedBytes) {
+      this.close();
+      return;
+    }
+    try {
+      const ok = this.res.write(frame);
+      if (ok === false) {
+        this.backedUp = true;
+      }
+    } catch {
+      this.close();
+    }
+  }
+
+  _handleDrain() {
+    if (this.closed) return;
+    this.backedUp = false;
+    this._flushPending();
+  }
+
+  _flushPending() {
+    while (!this.closed && !this.backedUp && this.pending.size > 0) {
+      const [eventName, frame] = this.pending.entries().next().value;
+      this.pending.delete(eventName);
+      this._write(frame);
+    }
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.pending.clear();
+    this.backedUp = false;
+    this.res?.off?.('drain', this._onDrain);
+    try {
+      if (this.res && !this.res.destroyed) this.res.destroy();
+    } catch {}
+    const drop = this.onDrop;
+    this.onDrop = null;
+    if (drop) {
+      try { drop(this); } catch {}
+    }
+  }
+}
+
 function readJsonBody(req, maxBytes = 10 * 1024 * 1024) {
   return new Promise((resolveBody, rejectBody) => {
     let size = 0;
@@ -1156,14 +1270,16 @@ export function createPreviewEngine({
   }
 
   function broadcastEvent(eventName, payload, filterFn = null) {
-    const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    const targets = [];
     for (const client of sseClients) {
       if (filterFn && !filterFn(client)) continue;
-      try {
-        client.res.write(frame);
-      } catch {
-        sseClients.delete(client);
-      }
+      targets.push(client);
+    }
+    if (targets.length === 0) return;
+    const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of targets) {
+      if (!sseClients.has(client)) continue;
+      client.send(eventName, frame);
     }
   }
 
@@ -1222,12 +1338,12 @@ export function createPreviewEngine({
   }
 
   const heartbeat = setInterval(() => {
-    for (const client of sseClients) {
-      try {
-        client.res.write(': ping\n\n');
-      } catch {
+    for (const client of Array.from(sseClients)) {
+      if (client.closed) {
         sseClients.delete(client);
+        continue;
       }
+      client.ping();
     }
   }, 15000);
   heartbeat.unref?.();
@@ -1366,8 +1482,8 @@ export function createPreviewEngine({
       const updated = authManager.getStatus();
       broadcastEvent('auth', { authRequired: updated.authRequired });
       if (updated.authRequired) {
-        for (const client of sseClients) {
-          try { client.res.end(); } catch {}
+        for (const client of Array.from(sseClients)) {
+          client.close();
         }
         sseClients.clear();
       }
@@ -2015,13 +2131,16 @@ export function createPreviewEngine({
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
       });
-      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, bootId: serverBootId, convId, previewId })}\n\n`);
 
-      const client = { res, convId, previewId, flavorHint };
-      sseClients.add(client);
-      req.on('close', () => {
-        sseClients.delete(client);
+      const client = new SseClient(res, {
+        convId,
+        previewId,
+        flavorHint,
+        onDrop: (dropped) => sseClients.delete(dropped),
       });
+      sseClients.add(client);
+      client.send('connected', `event: connected\ndata: ${JSON.stringify({ ok: true, bootId: serverBootId, convId, previewId })}\n\n`);
+      req.on('close', () => client.close());
       return;
     }
 
@@ -2068,8 +2187,11 @@ export function createPreviewEngine({
       try { entry.watcher.close(); } catch {}
     }
     watchers.clear();
-    for (const client of sseClients) {
-      try { client.res.end(); } catch {}
+    for (const client of Array.from(sseClients)) {
+      try {
+        client.pending.clear();
+        client.res.end();
+      } catch {}
     }
     sseClients.clear();
   }
