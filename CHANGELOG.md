@@ -2,6 +2,11 @@
 
 All notable changes to **Antigravity Session Preview (`agy-session-preview`)** will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **License**: Move from MIT to the source-available **MITNC-1.0** license. MIT-style permissions remain available to independent users, while excluded parties receive no rights. The complete terms are in [LICENSE](LICENSE).
+
 ## [0.4.9] - 2026-12-23
 
 ### Added

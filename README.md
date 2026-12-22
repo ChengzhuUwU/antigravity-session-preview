@@ -1,5 +1,7 @@
 # Antigravity Session Preview
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-ff2d55?style=for-the-badge)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 A lightweight, real-time editorial **Session & Markdown Previewer** plugin for **Google Antigravity CLI (`agy`)** and **Antigravity 2.0**.
 
 Transform dense terminal streams, 1,000+ step agent trajectories, LaTeX math, wide benchmark tables, and local Markdown documentation into a calm, customizable reading workspace.
@@ -151,4 +153,4 @@ agy plugin validate --strict dist/agy-session-preview.zip
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the source-available [MITNC-1.0 License](LICENSE). It keeps MIT-style permissions for independent users while withholding rights from excluded parties. Third-party dependencies and vendored assets retain their own licenses.

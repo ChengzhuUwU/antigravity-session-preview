@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Lightweight real-time Session, Markdown, PDF & Office previewer plugin for Antigravity CLI and Antigravity 2.0 with 2x8 + multi-candidate Custom RGB themes.",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "https://github.com/ChengzhuUwU/antigravity-session-preview.git"
