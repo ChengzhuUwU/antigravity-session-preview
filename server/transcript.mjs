@@ -1,6 +1,6 @@
 import { existsSync, openSync, readFileSync, readSync, closeSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 export const ALLOWED_FLAVORS = ['antigravity-cli', 'antigravity', 'antigravity-ide', 'jetski'];
@@ -784,6 +784,20 @@ function extractTargetFile(name, args) {
 function extractEditDiff(name, args) {
   const lower = (name || '').toLowerCase();
   if (lower === 'edit_file') {
+    if (Array.isArray(args.Edits) && args.Edits.length > 0) {
+      const edits = args.Edits.map((edit) => ({
+        before: typeof edit?.Target === 'string' ? edit.Target : (typeof edit?.target === 'string' ? edit.target : ''),
+        after: typeof edit?.Replacement === 'string' ? edit.Replacement : (typeof edit?.replacement === 'string' ? edit.replacement : ''),
+      })).filter((edit) => edit.before || edit.after);
+      if (edits.length > 0) {
+        return {
+          path: args.Path || args.path || '',
+          before: edits[0].before,
+          after: edits[0].after,
+          edits,
+        };
+      }
+    }
     if (typeof args.Target === 'string' || typeof args.Replacement === 'string') {
       return {
         path: args.Path || '',
@@ -1627,26 +1641,40 @@ export class TranscriptReader {
   }
 }
 
-export function listArtifacts(convDir) {
+const MEDIA_ARTIFACT_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico', '.avif',
+  '.mp4', '.webm', '.mov', '.m4v', '.ogv', '.mkv', '.avi',
+  '.mp3', '.wav', '.flac', '.ogg', '.oga', '.m4a', '.aac', '.opus', '.weba',
+  '.pdf',
+]);
+
+export function listArtifacts(convDir, { includeMedia = false } = {}) {
   if (!convDir || !existsSync(convDir)) return [];
   const artifacts = [];
   try {
     for (const filename of readdirSync(convDir)) {
-      if (!filename.endsWith('.md')) continue;
+      const lower = filename.toLowerCase();
+      const ext = extname(lower);
+      const isMarkdown = lower.endsWith('.md');
+      if (!isMarkdown && !(includeMedia && MEDIA_ARTIFACT_EXTS.has(ext))) continue;
       const fullPath = join(convDir, filename);
       try {
         const st = statSync(fullPath);
         if (!st.isFile()) continue;
         let metadata = null;
-        const meta1 = join(convDir, `${filename}.metadata.json`);
-        const meta2 = join(convDir, `${filename.slice(0, -3)}.metadata.json`);
-        const metaPath = existsSync(meta1) ? meta1 : (existsSync(meta2) ? meta2 : null);
-        if (metaPath) {
-          try { metadata = JSON.parse(readFileSync(metaPath, 'utf-8')); } catch {}
+        if (isMarkdown) {
+          const meta1 = join(convDir, `${filename}.metadata.json`);
+          const meta2 = join(convDir, `${filename.slice(0, -3)}.metadata.json`);
+          const metaPath = existsSync(meta1) ? meta1 : (existsSync(meta2) ? meta2 : null);
+          if (metaPath) {
+            try { metadata = JSON.parse(readFileSync(metaPath, 'utf-8')); } catch {}
+          }
         }
         artifacts.push({
           filename,
           path: fullPath,
+          ext,
+          isMedia: !isMarkdown,
           size: st.size,
           updatedAt: st.mtimeMs,
           metadata,
@@ -1660,6 +1688,171 @@ export function listArtifacts(convDir) {
   }
   artifacts.sort((a, b) => b.updatedAt - a.updatedAt);
   return artifacts;
+}
+
+function readTailText(filePath, maxBytes = 2400) {
+  try {
+    const st = statSync(filePath);
+    const readLen = Math.min(st.size, maxBytes);
+    if (readLen <= 0) return '';
+    const startOffset = st.size - readLen;
+    const buf = Buffer.allocUnsafe(readLen);
+    const fd = openSync(filePath, 'r');
+    try {
+      const got = readSync(fd, buf, 0, readLen, startOffset);
+      let text = buf.toString('utf-8', 0, got);
+      if (startOffset > 0) {
+        const nl = text.indexOf('\n');
+        if (nl !== -1 && nl < 200) text = text.slice(nl + 1);
+      }
+      return text.trimEnd();
+    } finally {
+      try { closeSync(fd); } catch {}
+    }
+  } catch {
+    return '';
+  }
+}
+
+export function listConversationTasks(convDir, { tailLimit = 2400, maxEntries = 80 } = {}) {
+  if (!convDir || !existsSync(convDir)) return { tasks: [], total: 0 };
+  const tasksDir = join(convDir, '.system_generated', 'tasks');
+  if (!existsSync(tasksDir)) return { tasks: [], total: 0 };
+  const now = Date.now();
+  const all = [];
+  try {
+    for (const name of readdirSync(tasksDir)) {
+      if (!name.toLowerCase().endsWith('.log')) continue;
+      const full = join(tasksDir, name);
+      let st;
+      try { st = statSync(full); } catch { continue; }
+      if (!st.isFile()) continue;
+      const match = name.match(/^task-(\d+)\.log$/i);
+      all.push({
+        id: name.replace(/\.log$/i, ''),
+        step: match ? Number(match[1]) : null,
+        name,
+        path: full,
+        size: st.size,
+        updatedAt: st.mtimeMs,
+        active: now - st.mtimeMs < 25000,
+      });
+    }
+  } catch {
+    return { tasks: [], total: 0 };
+  }
+  all.sort((a, b) => b.updatedAt - a.updatedAt);
+  const tasks = all.slice(0, Math.max(1, maxEntries)).map((task) => ({
+    ...task,
+    tail: tailLimit > 0 ? readTailText(task.path, tailLimit) : '',
+  }));
+  return { tasks, total: all.length };
+}
+
+export function getCliSettingsSummary(flavor = 'antigravity-cli', workspaceDir = '') {
+  const safeFlavor = ALLOWED_FLAVORS.includes(flavor) ? flavor : 'antigravity-cli';
+  const settingsPath = join(getGeminiRoot(), safeFlavor, 'settings.json');
+  const base = {
+    available: false,
+    model: '',
+    colorScheme: '',
+    agentMode: '',
+    toolPermission: '',
+    enableTerminalSandbox: false,
+    showThinking: false,
+    notifications: false,
+    workspaceTrusted: false,
+    statusLineEnabled: false,
+  };
+  if (!existsSync(settingsPath)) return base;
+  try {
+    const s = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+    const trusted = Array.isArray(s?.trustedWorkspaces)
+      ? s.trustedWorkspaces.map((item) => normalizeFolderKey(String(item || ''))).filter(Boolean)
+      : [];
+    const workspaceKey = normalizeFolderKey(String(workspaceDir || ''));
+    return {
+      available: true,
+      model: String(s?.model || ''),
+      colorScheme: String(s?.colorScheme || ''),
+      agentMode: String(s?.agentMode || ''),
+      toolPermission: String(s?.toolPermission || ''),
+      enableTerminalSandbox: Boolean(s?.enableTerminalSandbox),
+      showThinking: Boolean(s?.showThinking),
+      notifications: Boolean(s?.notifications),
+      workspaceTrusted: Boolean(workspaceKey) && trusted.includes(workspaceKey),
+      statusLineEnabled: Boolean(s?.statusLine?.enabled),
+    };
+  } catch {
+    return base;
+  }
+}
+
+function parseAgentMarkdown(raw, fallbackName) {
+  const text = String(raw || '').replace(/\r\n/g, '\n');
+  const frontmatter = text.match(/^---\n([\s\S]*?)\n---/);
+  let name = fallbackName;
+  let description = '';
+  if (frontmatter) {
+    const nameMatch = frontmatter[1].match(/^name:\s*(.+)$/m);
+    if (nameMatch) name = nameMatch[1].trim().replace(/^["']|["']$/g, '');
+    const descMatch = frontmatter[1].match(/^description:\s*(.+)$/m);
+    if (descMatch) description = descMatch[1].trim().replace(/^["']|["']$/g, '');
+    if (!description) {
+      const body = text.slice(frontmatter[0].length).trim();
+      description = body.split(/\n+/)[0] || '';
+    }
+  } else {
+    description = text.trim().split(/\n+/)[0] || '';
+  }
+  return {
+    name: name || fallbackName,
+    description: description.slice(0, 220),
+  };
+}
+
+export function listCustomAgents(workspaceDir = '') {
+  const roots = [];
+  if (workspaceDir) roots.push({ dir: join(workspaceDir, '.agents', 'agents'), scope: 'workspace' });
+  roots.push({ dir: join(getGeminiRoot(), 'config', 'agents'), scope: 'global' });
+  const seen = new Set();
+  const out = [];
+  for (const root of roots) {
+    if (!existsSync(root.dir)) continue;
+    let entries;
+    try { entries = readdirSync(root.dir, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      let filePath = '';
+      let fallbackName = '';
+      if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+        filePath = join(root.dir, entry.name);
+        fallbackName = entry.name.replace(/\.md$/i, '');
+      } else if (entry.isDirectory()) {
+        const candidate = join(root.dir, entry.name, 'agent.md');
+        if (existsSync(candidate)) {
+          filePath = candidate;
+          fallbackName = entry.name;
+        }
+      }
+      if (!filePath) continue;
+      try {
+        const meta = parseAgentMarkdown(readFileSync(filePath, 'utf-8'), fallbackName);
+        const key = meta.name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          name: meta.name,
+          description: meta.description,
+          path: filePath,
+          scope: root.scope,
+        });
+      } catch {}
+      if (out.length >= 60) break;
+    }
+    if (out.length >= 60) break;
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
 }
 
 /**

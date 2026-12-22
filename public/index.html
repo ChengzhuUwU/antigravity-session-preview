@@ -307,7 +307,7 @@
         document.body.appendChild(s);
         return;
       }
-      const files = ['js/i18n.js', 'js/table-layout.js', 'js/markdown.js', 'js/doc-viewers.js', 'js/transcript-view.js', 'js/sidebar-order.js', 'js/read-state.js', 'js/app.js'];
+      const files = ['js/i18n.js', 'js/table-layout.js', 'js/markdown.js', 'js/doc-viewers.js', 'js/transcript-view.js', 'js/sidebar-order.js', 'js/read-state.js', 'js/tools-view.js', 'js/app.js'];
       const sources = {};
       await Promise.all(files.map(async (f) => {
         const res = await fetch('/' + f);

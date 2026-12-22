@@ -8,12 +8,15 @@ import { fileURLToPath } from 'node:url';
 import {
   TranscriptReader,
   detectFlavors,
+  getCliSettingsSummary,
   getConversationRunState,
   getGeminiRoot,
   getRollingUsageStats,
   listArtifacts,
   listBtwCommands,
+  listConversationTasks,
   listConversations,
+  listCustomAgents,
   resolveConversationDir,
   resolveTranscriptPath,
 } from './transcript.mjs';
@@ -1607,8 +1610,10 @@ export function createPreviewEngine({
         );
       }
       const artifacts = listArtifacts(resolved.dir);
+      const allArtifacts = listArtifacts(resolved.dir, { includeMedia: true });
       const allConvs = listConversations(resolved.flavor, 1000);
       const catalogEntry = allConvs.find((c) => c.id === convId);
+      const workspaceDir = catalogEntry?.workspaceUri || resolved.dir;
       const subagents = allConvs.filter((c) => c.parentConversationId === convId);
       const parentSession = catalogEntry?.parentConversationId
         ? allConvs.find((c) => c.id === catalogEntry.parentConversationId) || { id: catalogEntry.parentConversationId, title: 'Parent Session' }
@@ -1644,12 +1649,27 @@ export function createPreviewEngine({
           btwCommands: listBtwCommands(convId, resolved.flavor),
           btwNotes: btwNotesByConv.get(convId) || [],
           globalUsage: getRollingUsageStats(resolved.flavor),
+          availableAgents: listCustomAgents(workspaceDir),
+          settings: getCliSettingsSummary(resolved.flavor, workspaceDir),
         },
         updatedAt,
         view,
         artifacts,
+        allArtifacts,
         hookState: liveHookStates.get(convId) || null,
         liveTaskLog,
+      });
+    }
+
+    const tasksMatch = pathname.match(/^\/api\/conversations\/([^/]+)\/tasks$/);
+    if (req.method === 'GET' && tasksMatch) {
+      const convId = decodeURIComponent(tasksMatch[1]);
+      const flavorHint = url.searchParams.get('flavor') || undefined;
+      const resolved = resolveConversationDir(convId, flavorHint);
+      if (!resolved) return sendJson(res, 404, { error: `Conversation not found: ${convId}` });
+      return sendJson(res, 200, {
+        conversationId: convId,
+        ...listConversationTasks(resolved.dir),
       });
     }
 

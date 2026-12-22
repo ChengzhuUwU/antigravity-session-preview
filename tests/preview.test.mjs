@@ -9,6 +9,10 @@ import { get as httpGet, request as httpRequest } from 'node:http';
 import {
   TranscriptReader,
   buildNormalizedView,
+  getCliSettingsSummary,
+  listArtifacts,
+  listConversationTasks,
+  listCustomAgents,
   normalizeToolArgs,
   scheduleLabelFromPrompt,
   shouldHideFromSessionList,
@@ -22,8 +26,9 @@ import {
   stripAnsi,
 } from '../server/custom-preview.mjs';
 import { PreviewAuthManager } from '../server/auth.mjs';
-import { appWindowLaunchArgs, classifyFile, headlessPdfArgs, hookPhaseIsRunning, isPopoutLaunchUrl, pdfPageParams, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, resolveWebPreviewFile, sanitizePdfFilename, sessionActivityUpdatedAt, startStandaloneServer } from '../server/app.mjs';
-import { expandTableLineBreaks, formatMarkdownTable, mathPlaceholdersToSource, stripFontMarkup, tocFoldVisibility, tocItemHasChildren } from '../public/js/markdown.js';
+import { appWindowLaunchArgs, classifyFile, headlessPdfArgs, hookPhaseIsRunning, isPopoutLaunchUrl, pdfPageParams, promoteIdleRunning, resolveListedSessionActive, resolveSafeFilePath, resolveWebPreviewFile, sanitizePdfFilename, sessionActivityUpdatedAt, startStandaloneServer, SseClient, SSE_MAX_BUFFERED_BYTES } from '../server/app.mjs';
+import { collectSessionEdits, countScheduledItems, renderToolPanelHtml } from '../public/js/tools-view.js';
+import { expandTableLineBreaks, formatMarkdownTable, mathPlaceholdersToSource, setIgnoreInlineCode, stripFontMarkup, tocFoldVisibility, tocItemHasChildren } from '../public/js/markdown.js';
 import {
   buildPickerLaunch,
   cleanPickedPath,
@@ -1581,6 +1586,38 @@ test('a pipe inside inline code stays in that code span and does not split the t
   assert.equal(prose.includes('\\|'), false);
 });
 
+test('ignoring inline code renders backtick spans as plain text and busts the HTML cache', () => {
+  const code = readFileSync(new URL('../public/vendor/marked.min.js', import.meta.url), 'utf8');
+  const sandbox = { console, module: { exports: {} }, exports: {} };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(code, sandbox, { filename: 'marked.min.js' });
+  const markedApi = sandbox.module.exports;
+  globalThis.window = { marked: markedApi.marked ? markedApi : markedApi };
+
+  const sample = 'Run `npm test` and compare `a < b` inline.';
+  try {
+    setIgnoreInlineCode(false);
+    const highlighted = renderMarkdownHtml(sample);
+    assert.match(highlighted, /<code>npm test<\/code>/);
+    assert.match(highlighted, /<code>a &lt; b<\/code>/);
+
+    setIgnoreInlineCode(true);
+    const plain = renderMarkdownHtml(sample);
+    assert.equal(plain.includes('<code>'), false);
+    assert.match(plain, /Run npm test and compare a &lt; b inline\./);
+
+    const table = renderMarkdownHtml('| A | B |\n|---|---|\n| `x` | `y` |');
+    assert.equal(table.includes('<code>'), false);
+    assert.match(table, /<td>x<\/td><td>y<\/td>/);
+
+    setIgnoreInlineCode(false);
+    assert.match(renderMarkdownHtml(sample), /<code>npm test<\/code>/);
+  } finally {
+    setIgnoreInlineCode(false);
+    delete globalThis.window;
+  }
+});
+
 test('outlineLeadLabel uses the opening words when prose has no heading', () => {
   assert.equal(outlineLeadLabel(''), '');
   assert.equal(outlineLeadLabel('   '), '');
@@ -2407,7 +2444,7 @@ test('PDF export builds a print page and a headless print command', () => {
   const styled = pdfPageParams({
     kind: 'session',
     conv: 'conv-1',
-    prefs: { theme: 'dark', palette: 'slate', lang: 'zh', source: '1', width: 'wide', tables: 'expand', prose: 'serif', proseCjk: 'kai' },
+    prefs: { theme: 'dark', palette: 'slate', lang: 'zh', source: '1', width: 'wide', tables: 'expand', ignoreInlineCode: '1', prose: 'serif', proseCjk: 'kai' },
   });
   assert.equal(styled.get('pdfTheme'), 'dark');
   assert.equal(styled.get('pdfPalette'), 'slate');
@@ -2415,6 +2452,7 @@ test('PDF export builds a print page and a headless print command', () => {
   assert.equal(styled.get('pdfSource'), '1');
   assert.equal(styled.get('pdfWidth'), 'wide');
   assert.equal(styled.get('pdfTables'), 'expand');
+  assert.equal(styled.get('pdfInlineCode'), '1');
   assert.equal(styled.get('pdfProse'), 'serif');
   assert.equal(styled.get('pdfProseCjk'), 'kai');
 
@@ -2464,6 +2502,232 @@ test('fullscreen diagram and image modals paint above preview windows', () => {
   assert.ok(Number.isFinite(modal) && Number.isFinite(floatLayer), 'expected z-index rules');
   // A link preview can cover the whole page, and the zoom modals open from inside it.
   assert.ok(modal > floatLayer, `modal ${modal} must paint above #float-layer ${floatLayer}`);
+});
+
+test('SSE clients coalesce frames under backpressure instead of buffering every update', () => {
+  const res = new EventEmitter();
+  res.destroyed = false;
+  res.writableEnded = false;
+  res.finished = false;
+  res.writableLength = 0;
+  res.writes = [];
+  res.destroyedByClient = false;
+  res.destroy = () => { res.destroyedByClient = true; res.destroyed = true; };
+  let writesOk = false;
+  res.write = (frame) => {
+    res.writes.push(frame);
+    return writesOk;
+  };
+  let dropped = 0;
+  const client = new SseClient(res, { onDrop: () => { dropped += 1; } });
+
+  // The first megabyte frame fills the socket; subsequent updates stay coalesced
+  // to one newest frame per event type instead of piling up in the response queue.
+  client.send('transcript', 'transcript-1');
+  assert.deepEqual(res.writes, ['transcript-1']);
+  assert.equal(client.backedUp, true);
+  for (let i = 2; i <= 200; i++) {
+    client.send('transcript', `transcript-${i}`);
+  }
+  client.send('hook', 'hook-1');
+  client.send('hook', 'hook-2');
+  assert.equal(client.pending.size, 2);
+  assert.equal(client.pending.get('transcript'), 'transcript-200');
+  assert.equal(client.pending.get('hook'), 'hook-2');
+
+  // Drain still applies backpressure: only the first queued frame is attempted.
+  res.writes = [];
+  res.writableLength = 8 * 1024 * 1024;
+  res.emit('drain');
+  assert.deepEqual(res.writes, ['transcript-200']);
+  assert.equal(client.backedUp, true);
+  assert.equal(client.pending.size, 1);
+  assert.equal(client.pending.get('hook'), 'hook-2');
+
+  // Once the socket drains again the latest remaining state is delivered.
+  writesOk = true;
+  res.writableLength = 0;
+  res.writes = [];
+  res.emit('drain');
+  assert.deepEqual(res.writes, ['hook-2']);
+  assert.equal(client.backedUp, false);
+  assert.equal(client.pending.size, 0);
+
+  // A heartbeat is skipped while blocked, and a healthy client receives it.
+  writesOk = false;
+  client.send('transcript', 'transcript-201');
+  res.writes = [];
+  client.ping();
+  assert.deepEqual(res.writes, []);
+  client.close();
+  assert.equal(client.pending.size, 0);
+  assert.equal(dropped, 1);
+  assert.equal(res.destroyedByClient, true);
+  client.close();
+  assert.equal(dropped, 1);
+});
+
+test('SSE client drops when its response buffer exceeds the safety cap', () => {
+  const res = new EventEmitter();
+  res.destroyed = false;
+  res.writableEnded = false;
+  res.finished = false;
+  res.writableLength = SSE_MAX_BUFFERED_BYTES + 1;
+  res.destroy = () => { res.destroyed = true; };
+  let dropped = 0;
+  const client = new SseClient(res, { onDrop: () => { dropped += 1; } });
+  client.send('transcript', 'too-large');
+  assert.equal(client.closed, true);
+  assert.equal(dropped, 1);
+  assert.equal(res.destroyed, true);
+});
+
+test('extra session tools read tasks, artifacts, agents, quota payloads, and render their panels', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'amp-tools-'));
+  try {
+    // Conversation folder artifacts: Markdown by default; media with includeMedia.
+    writeFileSync(join(tmp, 'report.md'), '# Report\n');
+    writeFileSync(join(tmp, 'report.md.metadata.json'), JSON.stringify({ summary: 'Final report', userFacing: true }));
+    writeFileSync(join(tmp, 'preview.png'), 'png');
+    writeFileSync(join(tmp, 'clip.mp4'), 'mp4');
+    const mdOnly = listArtifacts(tmp);
+    assert.deepEqual(mdOnly.map((item) => item.filename), ['report.md']);
+    const allArtifacts = listArtifacts(tmp, { includeMedia: true });
+    assert.deepEqual(allArtifacts.map((item) => item.filename).sort(), ['clip.mp4', 'preview.png', 'report.md']);
+    assert.equal(allArtifacts.find((item) => item.filename === 'report.md').metadata.summary, 'Final report');
+
+    // Background task logs + step metadata.
+    mkdirSync(join(tmp, '.system_generated', 'tasks'), { recursive: true });
+    writeFileSync(join(tmp, '.system_generated', 'tasks', 'task-7.log'), '');
+    writeFileSync(join(tmp, '.system_generated', 'tasks', 'task-42.log'), 'first line\nsecond line\n');
+    const taskListing = listConversationTasks(tmp, { tailLimit: 120 });
+    assert.equal(taskListing.total, 2);
+    const task42 = taskListing.tasks.find((task) => task.id === 'task-42');
+    assert.equal(task42.step, 42);
+    assert.match(task42.tail, /first line/);
+    assert.match(task42.tail, /second line/);
+
+    // Workspace custom agents are discovered from .agents/agents/<name>/agent.md.
+    const agentDir = join(tmp, '.agents', 'agents', 'reviewer');
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(join(agentDir, 'agent.md'), '---\nname: code-reviewer\ndescription: Reviews diffs for edge cases\n---\nBody\n');
+    const agents = listCustomAgents(tmp);
+    const reviewer = agents.find((agent) => agent.name === 'code-reviewer');
+    assert.ok(reviewer);
+    assert.equal(reviewer.scope, 'workspace');
+    assert.match(reviewer.description, /Reviews diffs/);
+
+    // Settings summary is always safe to read even when keys are absent.
+    const settings = getCliSettingsSummary('antigravity-cli', tmp);
+    assert.equal(typeof settings.available, 'boolean');
+    assert.equal(typeof settings.workspaceTrusted, 'boolean');
+
+    // edit_file Edits batches keep every hunk for the /diff panel.
+    const edited = buildNormalizedView([
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>Fix it</USER_REQUEST>' },
+      {
+        step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: '',
+        tool_calls: [{
+          name: 'edit_file',
+          args: { Path: 'src/a.js', Edits: [{ Target: 'old-1', Replacement: 'new-1' }, { Target: 'old-2', Replacement: 'new-2' }] },
+        }],
+      },
+      { step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', content: 'Done' },
+    ]);
+    const editTool = edited.turns[0].items.find((item) => item.kind === 'tool_group').tools[0];
+    assert.equal(editTool.diff.edits.length, 2);
+    assert.equal(editTool.diff.before, 'old-1');
+    assert.equal(editTool.diff.after, 'new-1');
+
+    const view = {
+      turns: [
+        {
+          id: 'turn-1', index: 1, createdAt: '2026-12-20T10:00:00Z',
+          items: [
+            {
+              kind: 'tool_group',
+              tools: [
+                { name: 'edit_file', status: 'done', stepIndex: 1, targetFile: 'src/a.js', diff: editTool.diff },
+                {
+                  name: 'run_command', status: 'running', stepIndex: 2, resultStepIndex: 3,
+                  args: { CommandLine: 'echo hi' },
+                  taskLogPath: 'C:/tmp/task-42.log',
+                  outputPreview: { text: 'Tool is running as a background task with task id: conv/task-42', truncated: false, totalLength: 68 },
+                },
+              ],
+            },
+            { kind: 'system', stepIndex: 4, type: 'SYSTEM_MESSAGE', text: 'Task id "conv/task-42" finished with result: OK' },
+          ],
+        },
+        {
+          id: 'turn-2', index: 2, kind: 'schedule', scheduleLabel: '定时巡检 #1', createdAt: '2026-12-20T10:05:00Z',
+          user: { request: 'check status' },
+          items: [
+            { kind: 'tool_group', tools: [{ name: 'schedule', status: 'done', stepIndex: 3, args: { Prompt: 'check status', DurationSeconds: 120, TimerCondition: 'any' } }] },
+            { kind: 'markdown', intermediate: false, text: 'All good.' },
+          ],
+        },
+      ],
+    };
+    const editSummary = collectSessionEdits(view);
+    assert.equal(editSummary.files.length, 1);
+    assert.equal(editSummary.files[0].edits.length, 2);
+    assert.deepEqual(countScheduledItems(view), { timers: 1, wakeups: 1, total: 2 });
+
+    const baseCtx = {
+      viewData: {
+        view,
+        allArtifacts,
+        subagents: [{ id: 'sub-1', title: 'Research subagent', agentName: 'research', active: false, stepCount: 4, updatedAt: Date.now() }],
+        updatedAt: Date.parse('2026-12-20T10:06:00Z'),
+        baseDir: tmp,
+        conversationId: 'conv-demo',
+        flavor: 'antigravity-cli',
+        projectName: 'Demo',
+        cliInsights: { availableAgents: agents, settings, globalUsage: { configuredModel: 'Gemini Helium', configuredEffort: 'high' } },
+      },
+      cliInsights: { availableAgents: agents, settings, globalUsage: { configuredModel: 'Gemini Helium', configuredEffort: 'high' } },
+      baseDir: tmp,
+      tasksData: { tasks: task42 ? [task42] : [], total: taskListing.total, loading: false, error: '' },
+    };
+    const diffHtml = renderToolPanelHtml('diff', baseCtx);
+    assert.match(diffHtml, /src\/a\.js/);
+    assert.match(diffHtml, /- old-1/);
+    assert.match(diffHtml, /\+ new-2/);
+    const tasksHtml = renderToolPanelHtml('tasks', baseCtx);
+    assert.match(tasksHtml, /task-42/);
+    assert.match(tasksHtml, /echo hi/);
+    assert.match(tasksHtml, /second line/);
+    // The launch result says "running", but the later system notice finished it.
+    const task42Markup = tasksHtml.slice(tasksHtml.indexOf('task-42'), tasksHtml.indexOf('task-42') + 900);
+    assert.match(task42Markup, /tool-status-pill done">done/);
+    assert.doesNotMatch(task42Markup, /tool-status-pill running">running/);
+    const agentsHtml = renderToolPanelHtml('agents', baseCtx);
+    assert.match(agentsHtml, /Research subagent/);
+    assert.match(agentsHtml, /code-reviewer/);
+    const artifactsHtml = renderToolPanelHtml('artifact', baseCtx);
+    assert.match(artifactsHtml, /report\.md/);
+    assert.match(artifactsHtml, /preview\.png/);
+    const scheduleHtml = renderToolPanelHtml('schedule', baseCtx);
+    assert.match(scheduleHtml, /check status/);
+    assert.match(scheduleHtml, /定时巡检 #1/);
+    const sessionHtml = renderToolPanelHtml('session', baseCtx);
+    assert.match(sessionHtml, /conv-demo/);
+    assert.match(sessionHtml, /Gemini Helium/);
+
+    // Sidecar plugin loader must include the new module before app.js.
+    const indexHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    const appJs = readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+    assert.match(indexHtml, /'js\/tools-view\.js'/);
+    // Cards in the scrollable Tools body must not shrink into one another.
+    assert.match(css, /\.cli-tools-popup-body > \* \{[^}]*flex:\s*0 0 auto/);
+    for (const tab of ['diff', 'tasks', 'agents', 'artifact', 'schedule', 'session']) {
+      assert.match(appJs, new RegExp(`cmd: '/${tab}'|cmd: '/${tab}s'`));
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test('long sessions keep every turn reachable through collapsed history sections', () => {

@@ -33,6 +33,7 @@ import {
   renderPresentationViewer,
 } from './doc-viewers.js';
 import { TranscriptRenderer, appendLeadOutlineItem, buildBtwSavedTurn, btwForkConversationId, formatCompactTokens, noteBtwCardOpen, renderCliInsightsHtml, setBtwOpenScope, setTranscriptSourceMode } from './transcript-view.js';
+import { countEditedFiles, countScheduledItems, diffChangeSignature, renderToolPanelHtml } from './tools-view.js';
 import { createSidebarOrder, inheritSubagentProjectLabels, isIsolatedSubagentLocation, moveSidebarProject, noteSidebarRoster, sortGroupsBySidebarOrder } from './sidebar-order.js';
 import { folderShowsUnread, nextConversationReadState } from './read-state.js';
 
@@ -60,6 +61,19 @@ const DEFAULT_CUSTOM_COLORS = {
 const DEFAULT_FONT_SIZE = 15;
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 24;
+
+const CLI_TOOL_TABS = [
+  { id: 'btw', cmd: '/btw' },
+  { id: 'context', cmd: '/context' },
+  { id: 'usage', cmd: '/usage' },
+  { id: 'diff', cmd: '/diff' },
+  { id: 'tasks', cmd: '/tasks' },
+  { id: 'agents', cmd: '/agents' },
+  { id: 'artifact', cmd: '/artifact' },
+  { id: 'schedule', cmd: '/schedule' },
+  { id: 'session', cmd: '/session' },
+];
+const EXTRA_TOOL_TABS = new Set(['diff', 'tasks', 'agents', 'artifact', 'schedule', 'session']);
 
 const LATIN_FONTS = [
   { id: 'sans', i18nKey: 'fontSans', previewStack: 'var(--latin-sans), var(--cjk-sans)' },
@@ -2236,6 +2250,9 @@ function connectSSE({ convId = '', previewId = '' } = {}) {
   });
 
   es.addEventListener('focus', (ev) => {
+    // Tools/file popout windows must not navigate their hidden app shell.
+    // The main preview window owns conversation navigation.
+    if (isPopoutPage()) return;
     try {
       const target = JSON.parse(ev.data);
       if (!target || (!target.previewId && !target.conversationId)) return;
@@ -3696,8 +3713,8 @@ function popoutWindowName(kind, key) {
 
 function nextPopoutBox(kind) {
   const key = kind === 'tools' ? BTW_POPUP_SIZE_KEY : FILE_PREVIEW_SIZE_KEY;
-  let width = kind === 'tools' ? 520 : 960;
-  let height = kind === 'tools' ? 680 : 860;
+  let width = kind === 'tools' ? 760 : 960;
+  let height = kind === 'tools' ? 720 : 860;
   try {
     const saved = JSON.parse(localStorage.getItem(key) || 'null');
     if (saved && Number(saved.w) >= 320 && Number(saved.h) >= 200) {
@@ -4448,11 +4465,23 @@ function renderToolsMenu() {
   const btwCount = ((cli?.btwCommands || []).filter((c) => c.isQuery).length) +
     ((cli?.btwNotes || []).filter((n) => !(cli?.btwCommands || []).some((c) => c.question === n.question)).length);
   const totalTok = (s.totalInputTokens || 0) + (s.totalCacheReadTokens || 0) + (s.totalOutputTokens || 0);
+  const editFiles = countEditedFiles(view);
+  const subagentCount = (state.currentViewData?.subagents || []).length;
+  const artifactCount = (state.currentViewData?.allArtifacts || state.currentViewData?.artifacts || []).length;
+  const scheduled = countScheduledItems(view);
+  const tasksCache = state.activeConvId ? toolTasksCache.get(state.activeConvId) : null;
+  const tasksCount = tasksCache?.total || tasksCache?.tasks?.length || 0;
 
   const items = [
     { id: 'btw', cmd: '/btw', desc: t('cmdBtwDesc'), badge: btwCount > 0 ? String(btwCount) : '' },
     { id: 'context', cmd: '/context', desc: t('cmdContextDesc'), badge: ctxPct },
     { id: 'usage', cmd: '/usage', desc: t('cmdUsageDesc'), badge: totalTok > 0 ? formatCompactTokens(totalTok) : '' },
+    { id: 'diff', cmd: '/diff', desc: t('cmdDiffDesc'), badge: editFiles > 0 ? String(editFiles) : '' },
+    { id: 'tasks', cmd: '/tasks', desc: t('cmdTasksDesc'), badge: tasksCount > 0 ? String(tasksCount) : '' },
+    { id: 'agents', cmd: '/agents', desc: t('cmdAgentsDesc'), badge: subagentCount > 0 ? String(subagentCount) : '' },
+    { id: 'artifact', cmd: '/artifact', desc: t('cmdArtifactDesc'), badge: artifactCount > 0 ? String(artifactCount) : '' },
+    { id: 'schedule', cmd: '/schedule', desc: t('cmdScheduleDesc'), badge: scheduled.total > 0 ? String(scheduled.total) : '' },
+    { id: 'session', cmd: '/session', desc: t('cmdSessionDesc'), badge: s.activeStatus || '' },
   ];
 
   menu.innerHTML = `
@@ -4478,6 +4507,60 @@ const BTW_POPUP_SIZE_KEY = 'amp-btw-popup-size';
 const BTW_POPUP_MIN_W = 300;
 const BTW_POPUP_MIN_H = 180;
 let btwPopupDrag = null;
+const toolTasksCache = new Map();
+const toolRequestsInFlight = new Set();
+
+async function loadConversationTasks(convId, { force = false } = {}) {
+  if (!convId) return;
+  const key = `tasks:${convId}`;
+  if (toolRequestsInFlight.has(key)) return;
+  const cached = toolTasksCache.get(convId);
+  if (!force && cached && !cached.loading && Date.now() - cached.fetchedAt < 2000) return;
+  toolRequestsInFlight.add(key);
+  toolTasksCache.set(convId, { ...(cached || { tasks: [], total: 0, error: '' }), loading: true });
+  try {
+    const res = await apiFetch(`/api/conversations/${encodeURIComponent(convId)}/tasks?flavor=${encodeURIComponent(state.flavor || '')}`);
+    const raw = await res.text();
+    let data = {};
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      data = { error: raw.trim() || `HTTP ${res.status}` };
+    }
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    toolTasksCache.set(convId, {
+      loading: false,
+      tasks: Array.isArray(data.tasks) ? data.tasks : [],
+      total: Number(data.total) || 0,
+      fetchedAt: Date.now(),
+      error: '',
+    });
+  } catch (err) {
+    toolTasksCache.set(convId, {
+      ...(toolTasksCache.get(convId) || { tasks: [], total: 0 }),
+      loading: false,
+      fetchedAt: Date.now(),
+      error: err.message || 'Failed to load tasks',
+    });
+  } finally {
+    toolRequestsInFlight.delete(key);
+  }
+  if (state.mode === 'sessions' && state.activeCliToolTab === 'tasks' && state.activeConvId === convId) {
+    renderCliToolsDrawer();
+  }
+}
+
+function ensureToolDataForTab(tab) {
+  if (tab === 'tasks' && state.activeConvId) {
+    const cached = toolTasksCache.get(state.activeConvId);
+    if (!cached) {
+      toolTasksCache.set(state.activeConvId, { loading: true, tasks: [], total: 0, fetchedAt: 0, error: '' });
+      loadConversationTasks(state.activeConvId, { force: true });
+    } else if (!toolRequestsInFlight.has(`tasks:${state.activeConvId}`) && Date.now() - (cached.fetchedAt || 0) > 2000) {
+      loadConversationTasks(state.activeConvId, { force: true });
+    }
+  }
+}
 
 function btwPopupLimits(drawer) {
   const rect = drawer.getBoundingClientRect();
@@ -4611,7 +4694,37 @@ function btwDrawerContentKey() {
   const notes = (cli.btwNotes || []).map((n) => [
     n.id || '', n.question || '', n.answer || '', n.createdAt || 0, n.toolCount ?? '',
   ]);
-  return `${getLang()}\0${state.activeConvId || ''}\0${JSON.stringify({ cmds, notes })}`;
+  return `${getLang()}\0${state.activeConvId || ''}\0${state.ignoreInlineCode ? 'ic-plain' : 'ic-code'}\0${JSON.stringify({ cmds, notes })}`;
+}
+
+function extraToolTabKey(tab, tasksData) {
+  const data = state.currentViewData;
+  const view = data?.view;
+  const lang = getLang();
+  const codeMode = state.ignoreInlineCode ? 'ic-plain' : 'ic-code';
+  if (tab === 'diff') {
+    return `diff:${lang}:${codeMode}:${countEditedFiles(view)}:${diffChangeSignature(view)}`;
+  }
+  if (tab === 'artifact') {
+    return `artifact:${lang}:${(data?.allArtifacts || data?.artifacts || []).map((a) => `${a.filename}:${a.size}:${a.updatedAt}`).join('|')}`;
+  }
+  if (tab === 'agents') {
+    return `agents:${lang}:${(data?.subagents || []).map((s) => `${s.id}:${s.active ? 1 : 0}:${s.waitingDecision ? 1 : 0}:${s.stepCount}:${s.updatedAt}`).join('|')}:${(data?.cliInsights?.availableAgents || []).map((a) => a.name).join(',')}:${data?.parentSession?.id || ''}`;
+  }
+  if (tab === 'schedule') {
+    const counts = countScheduledItems(view);
+    const turns = (view?.turns || []).map((turn) => `${turn.id}:${turn.kind || ''}:${turn.createdAt || ''}:${(turn.items || []).length}`).join('|');
+    return `schedule:${lang}:${codeMode}:${counts.timers}:${counts.wakeups}:${turns}`;
+  }
+  if (tab === 'tasks') {
+    return `tasks:${lang}:${tasksData?.loading ? 1 : 0}:${tasksData?.fetchedAt || 0}:${tasksData?.error || ''}:${tasksData?.total || 0}`;
+  }
+  if (tab === 'session') {
+    const summary = view?.summary || {};
+    const settings = data?.cliInsights?.settings || {};
+    return `session:${lang}:${data?.conversationId}:${data?.updatedAt}:${summary.activeStatus}:${summary.totalSteps}:${summary.totalTurns}:${summary.totalInputTokens}:${summary.totalCacheReadTokens}:${summary.totalOutputTokens}:${summary.activeModel || ''}:${JSON.stringify(settings)}`;
+  }
+  return `${tab}:${lang}:${data?.conversationId || ''}`;
 }
 
 function renderCliToolsDrawer() {
@@ -4635,25 +4748,39 @@ function renderCliToolsDrawer() {
   const sameSurface = drawer.dataset.cliTool === tab && drawer.dataset.cliScope === scope;
   const bodyEl = drawer.querySelector('.cli-tools-popup-body');
   const keepScroll = sameSurface && bodyEl ? bodyEl.scrollTop : 0;
+  const detailOpenState = new Map();
+  drawer.querySelectorAll('details[data-tool-detail-key]').forEach((node) => {
+    detailOpenState.set(node.dataset.toolDetailKey, node.open);
+  });
   const manualQ = sameSurface ? drawer.querySelector('[data-btw-q-input]')?.value : undefined;
   const manualA = sameSurface ? drawer.querySelector('[data-btw-a-input]')?.value : undefined;
   const manualOpen = sameSurface && Boolean(drawer.querySelector('[data-btw-manual-details]')?.open);
-  if (tab === 'btw') {
-    const key = btwDrawerContentKey();
-    if (sameSurface && key === state.btwDrawerKey) return;
-    state.btwDrawerKey = key;
-  } else {
-    state.btwDrawerKey = '';
-  }
+  ensureToolDataForTab(tab);
+  const tasksData = state.activeConvId ? toolTasksCache.get(state.activeConvId) : null;
+  const contentKey = tab === 'btw'
+    ? btwDrawerContentKey()
+    : extraToolTabKey(tab, tasksData);
+  if (sameSurface && contentKey === state.btwDrawerKey) return;
+  state.btwDrawerKey = contentKey;
   drawer.dataset.cliTool = tab;
   drawer.dataset.cliScope = scope;
-  const bodyHtml = renderCliInsightsHtml(
-    tab,
-    state.currentViewData.view,
-    state.currentViewData.cliInsights,
-    state.currentViewData.artifacts,
-    state.currentBaseDir
-  );
+  const bodyHtml = EXTRA_TOOL_TABS.has(tab)
+    ? renderToolPanelHtml(tab, {
+        viewData: state.currentViewData,
+        cliInsights: state.currentViewData.cliInsights,
+        baseDir: state.currentBaseDir,
+        tasksData,
+      })
+    : renderCliInsightsHtml(
+        tab,
+        state.currentViewData.view,
+        state.currentViewData.cliInsights,
+        state.currentViewData.artifacts,
+        state.currentBaseDir
+      );
+  const tabsHtml = CLI_TOOL_TABS.map((item) => (
+    `<button type="button" class="cli-tab-btn ${tab === item.id ? 'active' : ''}" data-drawer-cli-tab="${item.id}">${item.cmd}</button>`
+  )).join('');
   const resizeHtml = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se'].map((dir) => (
     `<div class="popup-resize-handle popup-resize-${dir}" data-float-resize="${dir}" title="${escapeHtml(t('popupResizeTip'))}"></div>`
   )).join('');
@@ -4661,11 +4788,7 @@ function renderCliToolsDrawer() {
   drawer.innerHTML = `
     <div class="cli-tools-drawer-inner">
       <div class="cli-tools-popup-head" data-float-drag title="${escapeHtml(t('dragWindowTip'))}">
-        <div class="cli-insights-tabs">
-          <button type="button" class="cli-tab-btn ${tab === 'btw' ? 'active' : ''}" data-drawer-cli-tab="btw">/btw</button>
-          <button type="button" class="cli-tab-btn ${tab === 'context' ? 'active' : ''}" data-drawer-cli-tab="context">/context</button>
-          <button type="button" class="cli-tab-btn ${tab === 'usage' ? 'active' : ''}" data-drawer-cli-tab="usage">/usage</button>
-        </div>
+        <div class="cli-insights-tabs">${tabsHtml}</div>
         ${tab === 'btw' ? `<button type="button" class="code-mini-btn" data-export-btw-pdf data-i18n="exportPdfBtn" data-i18n-title="exportPdfTip" title="${escapeHtml(t('exportPdfTip'))}">${escapeHtml(t('exportPdfBtn'))}</button>` : ''}
         <button type="button" class="icon-btn sm float-pin${drawer.dataset.pinned === '1' ? ' is-pinned' : ''}" data-float-pin title="${escapeHtml(t(drawer.dataset.pinned === '1' ? 'unpinWindowTip' : 'pinWindowTip'))}">📌</button>
         <button type="button" class="icon-btn sm" data-close-cli-drawer title="Close tools panel (Esc)">✕</button>
@@ -4676,6 +4799,10 @@ function renderCliToolsDrawer() {
   `;
   applyBtwPopupSize(drawer);
   placeToolsWindow(drawer);
+  drawer.querySelectorAll('details[data-tool-detail-key]').forEach((node) => {
+    const key = node.dataset.toolDetailKey;
+    if (detailOpenState.has(key)) node.open = detailOpenState.get(key);
+  });
   enhanceMarkdownDom(drawer, resolvedTheme());
   const nextBody = drawer.querySelector('.cli-tools-popup-body');
   if (nextBody) nextBody.scrollTop = keepScroll;
@@ -5363,9 +5490,19 @@ async function bootstrap() {
       }
     },
     onOpenConversation: (convId) => {
-      if (convId) {
-        openConversation(convId);
+      if (!convId) return;
+      if (isPopoutPage()) {
+        // A Tools window is a detached viewer. Ask the main preview window to
+        // open the subagent instead of navigating this window's hidden shell.
+        try { window.opener?.focus?.(); } catch {}
+        apiFetch('/api/focus', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: convId, flavor: state.flavor || '', force: true }),
+        }).catch(() => {});
+        return;
       }
+      openConversation(convId);
     },
     onZoomImage: openZoomImage,
     onFullscreenMermaid: openFullscreenMermaid,
@@ -5984,6 +6121,22 @@ async function bootstrap() {
       renderCliToolsDrawer();
       return;
     }
+    const refreshBtn = e.target.closest('[data-tool-refresh]');
+    if (refreshBtn) {
+      const kind = refreshBtn.dataset.toolRefresh;
+      if (kind === 'tasks' && state.activeConvId) {
+        const cached = toolTasksCache.get(state.activeConvId) || { tasks: [], total: 0, error: '', fetchedAt: 0 };
+        toolTasksCache.set(state.activeConvId, { ...cached, loading: true });
+        renderCliToolsDrawer();
+        loadConversationTasks(state.activeConvId, { force: true });
+      }
+      return;
+    }
+    const revealBtn = e.target.closest('[data-tool-reveal]');
+    if (revealBtn) {
+      revealInFolder(revealBtn.dataset.toolReveal, state.currentBaseDir, revealBtn);
+      return;
+    }
     if (e.target.closest('[data-export-btw-pdf]')) {
       const payload = btwPdfPayload();
       if (payload) runPdfExport(e.target.closest('[data-export-btw-pdf]'), payload);
@@ -6526,7 +6679,8 @@ async function startPopout() {
   state.mode = 'sessions';
   state.flavor = params.get('flavor') || state.flavor;
   state.activeConvId = params.get('conv') || '';
-  state.activeCliToolTab = params.get('tab') || 'btw';
+  const requestedTab = params.get('tab') || 'btw';
+  state.activeCliToolTab = CLI_TOOL_TABS.some((item) => item.id === requestedTab) ? requestedTab : 'btw';
   if (!state.activeConvId) return;
   const res = await apiFetch(`/api/conversations/${encodeURIComponent(state.activeConvId)}/view?flavor=${encodeURIComponent(state.flavor)}`);
   if (!res.ok) return;
