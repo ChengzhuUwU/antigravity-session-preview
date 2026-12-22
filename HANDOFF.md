@@ -111,6 +111,7 @@ flowchart LR
   - [public/js/markdown.js](public/js/markdown.js#L499-L760) — Mermaid v12 + ELK orthogonal layout (`layout: 'elk'`), `roundOrthogonalSvgPath()`, `polishMermaidSvgToGptStyle()`, `bindPanZoomViewport()`, and `.svg` vector export.
   - [public/js/transcript-view.js](public/js/transcript-view.js#L583-L995) — `TranscriptRenderer` (signature-diffed DOM updates, collapsed `turn-section-header` history segments that mount on demand, Rendered/Source transcript rendering, auto-collapsed `Execution process`, inline subagent cards, and `/btw` · `/context` · `/usage` drawer rendering).
   - [public/js/app.js](public/js/app.js#L78-L235) — `renderPrefsMenu()`, `applyAppearance()`, `applyLanguage()`, SSE live sync, project-grouped sidebar, `Docs / Clips` hover preview + drag-reorder + inline rename, floating hyperlink windows (move, resize, pin; several pinned at once), and split side preview (`#side-preview-pane`).
+  - [public/js/tools-view.js](public/js/tools-view.js) — Read-only Tools panels for `/diff`, `/tasks`, `/agents`, `/artifact`, `/schedule`, and `/session`, built from transcript data, conversation files, and local CLI metadata.
   - [public/styles.css](public/styles.css) — `2 × 8` theme tokens (`html[data-theme="light|dark"][data-palette="..."]`), layout flexbox hierarchy, callouts, tables, and pan/zoom canvases.
 - **Tests**:
   - [tests/preview.test.mjs](tests/preview.test.mjs) — 8 unit & integration test suites covering tool arg unquoting, normalized transcript views, `/context` + `/usage` telemetry, hyperlink classification, byte-exact dropped-file path resolution, incremental JSONL tailing, `stream-json` parsing, and HTTP/SSE security boundaries.
@@ -123,7 +124,7 @@ When modifying the UI or docs, strictly preserve these explicit user design deci
 
 1. **Zero `Claude Code` / `Claude Desktop` Branding**: Never mention or compare against `Claude Code` in UI labels, code comments, `README.md`, `CHANGELOG.md`, or commit messages.
 2. **Unified `Preferences ▾` Menu Left of `↻ Sync`**:
-   - `#tools-btn` sits immediately to the **left** of `#prefs-dropdown-wrap`. All persistent display settings (`Language`, `Font: Sans / Serif`, `Width: Normal / Wide`, `Tables: Fit / Expand`, `2` Light/Dark modes, and `8` Color Palettes) live inside `#prefs-dropdown-wrap` immediately to the **left** of `#sync-btn`.
+   - `#tools-btn` sits immediately to the **left** of `#prefs-dropdown-wrap`. All persistent display settings (`Language`, `Font: Sans / Serif`, `Width: Normal / Wide`, `Tables: Fit / Expand`, `Inline Code: Highlight / Plain text` — default Highlight, `2` Light/Dark modes, and `8` Color Palettes) live inside `#prefs-dropdown-wrap` immediately to the **left** of `#sync-btn`.
    - Inside `#prefs-menu`, keep the **`2` (`Light` / `Dark`)** mode options visually separated by a divider from the **`8` color palettes** (`parchment`, `lavender`, `sakura`, `matcha`, `glacier`, `amber`, `celadon`, `slate`).
    - Default UI language MUST remain **English (`'en'`)**, with complete real-time parity when toggled to **Simplified Chinese (`'zh'`)**.
 3. **Top-Right `Outline` & Always-Collapsed Execution**:
@@ -173,11 +174,11 @@ When modifying the UI or docs, strictly preserve these explicit user design deci
 ## 4. Critical Technical Gotchas
 
 ### Gotcha 1 — Antigravity 2.0 `plugin:` Sidecar Blob Module Loader
-In Antigravity 2.0 Desktop sidecars, `window.location.protocol === 'plugin:'` disallows relative ES module imports directly over HTTP. [public/index.html](public/index.html#L249-L269) fetches each module in dependency order (`['js/i18n.js', 'js/markdown.js', 'js/doc-viewers.js', 'js/transcript-view.js', 'js/sidebar-order.js', 'js/app.js']`) and rewrites `'./<dep>'` specifiers to `Blob` URLs.
+In Antigravity 2.0 Desktop sidecars, `window.location.protocol === 'plugin:'` disallows relative ES module imports directly over HTTP. [public/index.html](public/index.html#L249-L269) fetches each module in dependency order (`['js/i18n.js', 'js/table-layout.js', 'js/markdown.js', 'js/doc-viewers.js', 'js/transcript-view.js', 'js/sidebar-order.js', 'js/read-state.js', 'js/tools-view.js', 'js/app.js']`) and rewrites `'./<dep>'` specifiers to `Blob` URLs.
 - **Rule**: If you create any new `public/js/*.js` module, add it to `files` in `public/index.html` **before** any file that imports it, and use standard `'./filename.js'` import syntax.
 
 ### Gotcha 2 — Language Keying in Memoized Markdown & Turn Signatures
-`renderMarkdownHtml()` caches rendered HTML blocks in `blockHtmlCache` keyed by `` `${getLang()}\0${baseDir}\0${blk}` `` ([public/js/markdown.js](public/js/markdown.js#L484)), and `TranscriptRenderer` caches turn DOM nodes by `turn.dataset.signature` which includes `${getLang()}` ([public/js/transcript-view.js](public/js/transcript-view.js#L957)).
+`renderMarkdownHtml()` caches rendered HTML blocks in `blockHtmlCache` keyed by `` `${getLang()}\0${baseDir}\0${codeMode}\0${blk}` `` ([public/js/markdown.js](public/js/markdown.js#L484)), and `TranscriptRenderer` caches turn DOM nodes by `turn.dataset.signature` which includes `${getLang()}` and the inline-code render mode ([public/js/transcript-view.js](public/js/transcript-view.js#L957)).
 - **Rule**: Never hardcode English or Chinese UI strings inside `markdown.js`, `transcript-view.js`, or `app.js`; always add both `en` and `zh` keys to [public/js/i18n.js](public/js/i18n.js).
 
 ### Gotcha 3 — GFM Blockquote Alert Parsing (`> [!CAUTION]`)

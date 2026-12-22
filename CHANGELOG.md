@@ -5,12 +5,17 @@ All notable changes to **Antigravity Session Preview (`agy-session-preview`)** w
 ## [Unreleased]
 
 ### Added
+- **Session tools**: The Tools window now also offers `/diff` (session file edits grouped by file with line diffs), `/tasks` (background shell task logs with live tails), `/agents` (subagents plus available custom agents), `/artifact` (plans, reports, and media in the conversation folder), `/schedule` (registered timers and wakeup inspections), and `/session` (model, effort, settings, and session summary).
+- **Inline code as plain text**: `Preferences → Inline Code → Plain text` (off by default) renders Markdown inline code as ordinary text instead of code chips. The setting applies across sessions, docs, side previews, hyperlink windows, `/btw`, and exported PDFs.
 - **Export PDF**: A topbar button renders the current session or document through a hidden local Chrome/Edge and downloads a paginated A4 PDF. Every conversation turn and reading section is mounted for the capture, so collapsed history is included, and the file keeps the current theme, language, width, table mode, and Rendered / Source choice. The same button appears in Markdown hyperlink preview windows, the right side preview, and the `/btw` window, exporting that surface's content.
 
 ### Changed
 - **Scheduled checks collapse to their newest turn**: Consecutive `/schedule` wakeups (`定时巡检 #N`) show only the newest inspection of that run. The older ones fold into an `Earlier inspections` row that expands in place, and the Outline lists the same row. A newly arrived wakeup becomes the visible turn while the previous one joins the fold; a group you open stays open until you switch conversations.
 
 ### Fixed
+- **Background task status**: `/tasks` prefers later `manage_task` results and final task system notices over the stale launch-time `running` state, so completed and cancelled tasks are no longer shown as running.
+- **Tools panel card layout**: Session-tool cards keep their natural height and scroll instead of shrinking into each other, so `/agents`, `/schedule`, `/diff`, and the other populated Tools tabs no longer collapse or overlap their text.
+- **Long-running server memory**: SSE clients now coalesce backlogged updates per event and pause while a response is backpressured, instead of queueing every full transcript frame until the Node heap is exhausted. Oversized response buffers close the stalled connection.
 - **Fullscreen diagrams from a link preview**: The Mermaid fullscreen canvas and the image zoom lightbox now paint above floating and side preview windows, so opening a diagram from a hyperlink preview works instead of staying hidden behind it.
 
 ## [0.4.8] - 2026-12-15
