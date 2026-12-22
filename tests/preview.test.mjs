@@ -2582,7 +2582,7 @@ test('SSE client drops when its response buffer exceeds the safety cap', () => {
   assert.equal(res.destroyed, true);
 });
 
-test('extra session tools read tasks, artifacts, agents, quota payloads, and render their panels', () => {
+test('extra session tools read tasks, artifacts, and agents and render their panels', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'amp-tools-'));
   try {
     // Conversation folder artifacts: Markdown by default; media with includeMedia.
